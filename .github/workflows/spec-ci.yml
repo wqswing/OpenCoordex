@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: cargo fmt --check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.92.0"
+          components: rustfmt
+      - run: cargo fmt --manifest-path crates/spec/Cargo.toml --check
+
+  clippy:
+    name: cargo clippy -D warnings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.92.0"
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/spec
+      - run: cargo clippy --manifest-path crates/spec/Cargo.toml --all-targets -- -D warnings
+
+  test:
+    name: cargo test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.92.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/spec
+      # Plain `cargo test`, not `--locked`: Cargo.lock is gitignored and a
+      # clean checkout has none. See the note in release.yml.
+      - run: cargo test --manifest-path crates/spec/Cargo.toml
+
+  docs:
+    name: tools/doc-check.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.92.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/spec
+      # doc-check.sh replays docs/QUICKSTART.md against a debug build and
+      # fails on any drifted output, so the binary must exist first.
+      - run: cargo build --manifest-path crates/spec/Cargo.toml
+      - run: ./tools/doc-check.sh
+
+  license:
+    name: tools/license-check.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.92.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/spec
+      # license-check.sh hashes the licence texts with `shasum`, which is not
+      # guaranteed on a minimal Ubuntu image.
+      - name: Ensure shasum is available
+        run: |
+          if ! command -v shasum >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libdigest-sha-perl
+          fi
+      - run: ./tools/license-check.sh

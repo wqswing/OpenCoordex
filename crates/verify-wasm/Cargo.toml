@@ -1,0 +1,32 @@
+[package]
+name = "ocx-verify-wasm"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.92"
+publish = false
+description = "C-ABI WebAssembly build of the OpenCoordex audit-chain verifier"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+opencoordex-spec = { path = "../spec" }
+# Not a new crate in the graph: `rand_core` (pulled in by opencoordex-spec's
+# signing support) already depends on getrandom 0.2. Enabling `custom` only
+# flips feature unification so getrandom compiles for wasm32-unknown-unknown
+# without dragging in wasm-bindgen. The required `__getrandom_custom` symbol
+# is defined in this crate's lib.rs and always reports "unsupported" — the
+# verifier never generates keys, so randomness is not on any code path we use.
+getrandom = { version = "0.2", features = ["custom"], default-features = false }
+
+# Standalone workspace: `cargo build` from this directory must not try to
+# adopt or modify the spec crate's own build settings.
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
