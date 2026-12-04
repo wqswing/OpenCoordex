@@ -27,6 +27,7 @@ pub struct ReActBuilder {
     approval_gate: Option<Arc<dyn ApprovalGate>>,
     policy_engine: Option<Arc<tokio::sync::RwLock<multi_agent_governance::PolicyEngine>>>,
     event_emitter: Option<Arc<dyn multi_agent_core::traits::EventEmitter>>,
+    audit_store: Option<Arc<dyn multi_agent_governance::AuditStore>>,
 }
 
 impl ReActBuilder {
@@ -43,6 +44,7 @@ impl ReActBuilder {
             approval_gate: None,
             policy_engine: None,
             event_emitter: None,
+            audit_store: None,
         }
     }
 
@@ -165,6 +167,12 @@ impl ReActBuilder {
         self
     }
 
+    /// 设置工具输出拦截审计库（`TOOL_OUTPUT_BLOCKED` 记录落到此处）。
+    pub fn with_audit_store(mut self, store: Arc<dyn multi_agent_governance::AuditStore>) -> Self {
+        self.audit_store = Some(store);
+        self
+    }
+
     /// Build the ReActController.
     pub fn build(self) -> ReActController {
         ReActController {
@@ -178,6 +186,7 @@ impl ReActBuilder {
             approval_gate: self.approval_gate,
             policy_engine: self.policy_engine,
             event_emitter: self.event_emitter,
+            audit_store: self.audit_store,
         }
     }
 }

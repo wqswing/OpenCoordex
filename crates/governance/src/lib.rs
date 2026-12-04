@@ -27,7 +27,9 @@ pub use approval::{AutoApproveGate, ChannelApprovalGate};
 pub use audit::{
     AuditEntry, AuditFilter, AuditOutcome, AuditStore, InMemoryAuditStore, SqliteAuditStore,
 };
-pub use budget::TokenBudgetController;
+pub use budget::{
+    KeyQuotaConfig, KeyQuotaError, KeyQuotaManager, KeyQuotaSnapshot, TokenBudgetController,
+};
 pub use guardrails::{
     CognitiveIntentGuardrail, CompositeGuardrail, Guardrail, GuardrailResult, PiiScanner,
     PromptInjectionDetector, ViolationType,

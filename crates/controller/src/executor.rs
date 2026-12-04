@@ -3,6 +3,7 @@
 //! Handles the execution of tools and management of observations.
 
 use crate::capability::AgentCapability;
+use crate::tool_output;
 use multi_agent_core::{
     traits::ToolRegistry,
     types::{HistoryEntry, Session, ToolCallInfo},
@@ -14,6 +15,8 @@ use std::sync::Arc;
 pub struct ToolExecutor {
     tools: Option<Arc<dyn ToolRegistry>>,
     capabilities: Vec<Arc<dyn AgentCapability>>,
+    /// 拦截审计库（`TOOL_OUTPUT_BLOCKED` 记录落到此处，未配置则只拦截不记库）。
+    audit_store: Option<Arc<dyn multi_agent_governance::AuditStore>>,
 }
 
 impl ToolExecutor {
@@ -25,7 +28,14 @@ impl ToolExecutor {
         Self {
             tools,
             capabilities,
+            audit_store: None,
         }
+    }
+
+    /// 配置拦截审计库后返回自身（构建器风格）。
+    pub fn with_audit_store(mut self, store: Arc<dyn multi_agent_governance::AuditStore>) -> Self {
+        self.audit_store = Some(store);
+        self
     }
 
     /// Execute a tool and update the session with the observation.
@@ -37,7 +47,8 @@ impl ToolExecutor {
     ) -> Result<String> {
         tracing::info!(tool = %name, "Executing tool call");
 
-        let observation = if let Some(ref tools) = self.tools {
+        // 先拿到工具原始输出（不可信外部数据，严禁直接入史）。
+        let raw_output = if let Some(ref tools) = self.tools {
             match tools.execute(&name, args.clone()).await {
                 Ok(output) => {
                     if output.success {
@@ -50,6 +61,19 @@ impl ToolExecutor {
             }
         } else {
             format!("Tool '{}' not available (no tools configured)", name)
+        };
+
+        // 信任边界：入史前先跑注入复检，命中则拦截（原文永不入史）并记审计。
+        let observation = match tool_output::screen_tool_output(&raw_output).await? {
+            Some(reason) => {
+                tracing::warn!(tool = %name, reason = %reason, "Tool output blocked: injection detected");
+                if let Some(ref store) = self.audit_store {
+                    tool_output::log_blocked_tool_output(store, session, &name, &reason).await?;
+                }
+                tool_output::blocked_tool_output_notice(&name, &reason)
+            }
+            // 通过：定界为不可信数据区后再入史。
+            None => tool_output::delimit_tool_output(&name, &raw_output),
         };
 
         // Add observation to history

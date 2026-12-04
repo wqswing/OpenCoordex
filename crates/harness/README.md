@@ -108,7 +108,7 @@ async，返回 `run_id`，之后用 `snapshot()` 轮询进度。三种队列语�
 - **内存边界**：async 结果保存在进程内记录里，大 suite 注意内存占用；
   进程退出即丢失，无跨进程恢复。
 
-## 封印报告（sealed report）
+## 封印报告（sealed report）：封印即签名
 
 `sealed.rs`：verdict 可导出、可离线校验的证据。`Scheduler` 在 run 到达
 terminal 状态时封印（`finish_ok`），`submit` 时只保留各 case 的
@@ -116,21 +116,39 @@ terminal 状态时封印（`finish_ok`），`submit` 时只保留各 case 的
 附带 `sealed` 字段（旧字段不动，`sealed` 是增量的；该 JSON 本身就是导出
 件）。
 
-- **内容**：canonical JSON，`schema`（`opencoordex.harness.sealed_report/v1`）、
+- **内容**：canonical JSON，`schema`（`opencoordex.harness.sealed_report/v2`）、
   `run_id`、`suite_id`、每 case 的 `id` / `passed` / `score` / `skipped`、
   `inputs_digest` / `outputs_digest`（`sha256:`，对原文逐字节哈希）。
   从不含 prompt 和实际输出原文；`skipped`（journal 命中或 cancel 未起跑）
   的 `outputs_digest` 绑定空串（没有输出），`passed=false`。
-- **链头**：`prev_hash` 为创世值（`GENESIS`，`sha256:` + 64 个 `0`），
-  `head = sha256(canonical_body)`，body 是除 `head` 外全部字段的 canonical
-  形式（键排序、紧凑分隔，与 `spec::canonical` OCJ-1 同规则）。
-- **校验**：`sealed::verify_report(&report)` 只重算 canonical + 比对
-  `head`，无网络、无平台依赖，离线可验。任意一字节改动（verdict、`score`、
-  `id`、任一 digest、`prev_hash`）都验不过；digest 字段里塞原文会先倒在
-  格式检查上（不是 `sha256:` + 64 位 hex 即拒）。
+- **链头 + 签名**：`prev_hash` 为创世值（`GENESIS`，`sha256:` + 64 个 `0`），
+  `head = sha256(canonical_body)`，body 是除 `head` / `signer` / `signature`
+  外全部字段的 canonical 形式（键排序、紧凑分隔，与 `spec::canonical` OCJ-1
+  同规则）。封印时用 Ed25519 对 `head` 字节签名（复用 `crates/spec/src/sign.rs`
+  同一套，不另起密码学依赖）：`signer` 为 hex 公钥（谁签发的信任根），
+  `signature` 为 `sign(head_bytes)` 的 hex。签名覆盖 `head`，绝不覆盖自身。
+- **校验（默认验签，fail-closed）**：`sealed::verify_report(&report)` 先重算
+  canonical + 比对 `head`，再用内嵌 `signer` 验 `signature`，无网络、无平台依赖，
+  离线可验。任意一字节改动（verdict、`score`、`id`、任一 digest、`prev_hash`、
+  `head`、`signature`）都验不过；digest 字段里塞原文会先倒在格式检查上
+  （不是 `sha256:` + 64 位 hex 即拒）；缺签名（`signer`/`signature` 为空）或
+  v1 旧报告（无签名字段）直接明确报错，绝不静默通过。
+- **信任根 / 公钥分发（离线可验）**：报告自带的 `signer` 只证明“持有私钥者签了”，
+  “该信谁”来自带外获得的公钥。流程：封印方公布 `Scheduler::sealing_pubkey()`
+ （或 `KeyPair::public_hex()`）——写入运维手册、随版本发布的签名清单、或通过
+  已有可信渠道（配置中心只读项、release notes）分发；校验方收到导出 JSON +
+  可信公钥后，调用 `sealed::verify_report_with_key(&report, trusted_pubkey)`，
+  它先比对 `report.signer == trusted`，再走完整验签。全程只需两件东西
+  （JSON + 公钥 hex），无需联网、无需调平台接口。
+- **私钥绝不入库**：`Scheduler::new` 生成的 ephemeral key 只活在内存，从不写
+  journal / 落盘 / 进报告（报告里只有公钥 hex 和签名 hex）。单测用临时 key
+  （`KeyPair::generate()`；`--key demo` 仅演示，见 `crates/spec` 文档，生产禁用）。
 - **拒封印**：`seal_*` 在封印后断言 canonical 不含客户原文（长度 ≥ 8 的
   prompt / 输出逐条检查），一旦检出直接返回 `Err`，绝不输出带原文的报告。
-- **完整性，不防抵赖**：只有哈希，没有签名——能证明“被改过”，不能证明
-  “谁封的”。`crates/spec` 侧已有 `sign.rs`（`ed25519-dalek`，见
-  `crates/spec/Cargo.toml`）；harness 为避免引入新的密码学依赖暂只做哈希
-  完整性，ed25519 签名是下一步（届时复用同一 crate，给 `head` 加签）。
+- **verify-wasm 下一步（明确未做）**：`crates/verify-wasm` 现只验 `spec::audit`
+  事件链（hash 链 + 可选 head pin），没有封印报告验签入口，更没有默认验签。
+  下一步是在 wasm 侧新增 `verify_sealed(sealed_json, trusted_pubkey)`（复用
+  `sealed::verify_report_with_key` 的逻辑；wasm 验签不需要随机数，现有
+  `getrandom/custom` 方案可沿用），并在 `web/index.html` 默认打开验签
+  （无有效签名拒绝采信）。本次只改 `crates/harness` + 必要的 spec 接线，
+  不碰 wasm / 网关 / controller。

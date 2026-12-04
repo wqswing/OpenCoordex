@@ -17,6 +17,7 @@ use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
+use crate::api_key::{load_virtual_keys_from_env, virtual_key_middleware, VirtualKeyPolicy};
 use crate::auth::{gateway_auth_middleware, AuthConfig};
 use crate::idempotency::{IdempotencyLookup, IdempotencyStore};
 use crate::routing_policy::{
@@ -110,6 +111,12 @@ pub struct AppState {
     /// Auth load failure: when set, auth middleware returns 503 and `run()`
     /// refuses to start. Never silently falls back to open access.
     pub auth_init_error: Option<String>,
+    /// Virtual-key policy (per-team keys, per-key quota/rate limit, audit).
+    /// `None` means the keyed surface fail-closes with 503.
+    pub key_policy: Option<Arc<VirtualKeyPolicy>>,
+    /// Virtual-key policy load failure: when set, the keyed routes return 503
+    /// with the reason. Unlike auth, it does not stop the rest of the gateway.
+    pub key_init_error: Option<String>,
 }
 
 impl AppState {
@@ -150,6 +157,13 @@ impl GatewayServer {
             Ok(cfg) => (Arc::new(cfg), None),
             Err(e) => (Arc::new(AuthConfig::disabled()), Some(e.to_string())),
         };
+        // Virtual-key policy plane: absent file -> keyed routes fail-close
+        // with 503; broken file -> recorded and also 503. Never open.
+        let (key_policy, key_init_error) = match load_virtual_keys_from_env() {
+            Ok(Some(policy)) => (Some(Arc::new(policy)), None),
+            Ok(None) => (None, None),
+            Err(e) => (None, Some(e)),
+        };
         Self {
             config,
             state: Arc::new(AppState {
@@ -170,6 +184,8 @@ impl GatewayServer {
                 tiered_client: None,
                 auth_config,
                 auth_init_error,
+                key_policy,
+                key_init_error,
             }),
             metrics_handle: None,
             admin_state: None,
@@ -286,6 +302,16 @@ impl GatewayServer {
         self
     }
 
+    /// Set the virtual-key policy, overriding the env-file loaded one.
+    /// Clears any recorded key policy init error.
+    pub fn with_virtual_keys(mut self, policy: VirtualKeyPolicy) -> Self {
+        if let Some(state) = Arc::get_mut(&mut self.state) {
+            state.key_policy = Some(Arc::new(policy));
+            state.key_init_error = None;
+        }
+        self
+    }
+
     /// Build the Axum router.
     pub fn build_router(&self) -> Router {
         // System Routes
@@ -354,6 +380,13 @@ impl GatewayServer {
                 post(webhook_handler).route_layer(axum::middleware::from_fn_with_state(
                     self.state.clone(),
                     gateway_auth_middleware,
+                )),
+            )
+            .route(
+                "/v1/key/chat",
+                post(chat_handler).route_layer(axum::middleware::from_fn_with_state(
+                    self.state.clone(),
+                    virtual_key_middleware,
                 )),
             )
             .route(
@@ -2267,6 +2300,8 @@ mod tests {
             tiered_client: None,
             auth_config: Arc::new(AuthConfig::disabled()),
             auth_init_error: None,
+            key_policy: None,
+            key_init_error: None,
         });
 
         let app = Router::new()
@@ -2325,6 +2360,8 @@ mod tests {
             tiered_client: None,
             auth_config: Arc::new(AuthConfig::disabled()),
             auth_init_error: None,
+            key_policy: None,
+            key_init_error: None,
         });
         let response = approve_rest_handler(
             State(state),
@@ -2364,6 +2401,8 @@ mod tests {
             tiered_client: None,
             auth_config: Arc::new(AuthConfig::hmac("test-secret")),
             auth_init_error: None,
+            key_policy: None,
+            key_init_error: None,
         })
     }
 

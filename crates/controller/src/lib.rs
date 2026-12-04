@@ -18,6 +18,7 @@ pub mod planning;
 pub mod react;
 pub mod sop;
 pub mod summarization;
+pub mod tool_output;
 
 pub use builder::ReActBuilder;
 pub use capability::{
@@ -32,3 +33,7 @@ pub use persistence::InMemorySessionStore;
 pub use planning::PlanningCapability;
 pub use react::{chrono_timestamp, ReActConfig, ReActController};
 pub use summarization::SummarizationCapability;
+pub use tool_output::{
+    blocked_tool_output_notice, delimit_tool_output, log_blocked_tool_output, screen_tool_output,
+    AUDIT_ACTION_TOOL_OUTPUT_BLOCKED, UNTRUSTED_BEGIN, UNTRUSTED_END,
+};

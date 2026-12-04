@@ -497,9 +497,13 @@ function handleApprovalRequest(req) {
 
     // Display approval modal
     window.showApprovalModal = function (req) {
-        document.getElementById('appr-tool').textContent = req.tool || 'Research Agent';
+        // 服务端下发的 ApprovalRequest 字段为 tool_name / args，
+        // 审批前必须把完整工具参数展示出来（调用前让人看得见）。
+        const toolName = req.tool_name || req.tool || 'Research Agent';
+        const fullArgs = req.args !== undefined ? req.args : (req.params || {});
+        document.getElementById('appr-tool').textContent = toolName;
         document.getElementById('appr-context').textContent = req.context || 'Task Execution';
-        document.getElementById('appr-args').textContent = JSON.stringify(req.params || {}, null, 2);
+        document.getElementById('appr-args').textContent = JSON.stringify(fullArgs, null, 2);
         document.getElementById('appr-req-id').value = req.request_id;
         document.getElementById('appr-nonce').value = req.nonce;
         document.getElementById('appr-reason').value = '';

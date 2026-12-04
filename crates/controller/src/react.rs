@@ -87,6 +87,8 @@ pub struct ReActController {
         Option<Arc<tokio::sync::RwLock<multi_agent_governance::PolicyEngine>>>,
     /// Event emitter for structured events.
     pub(crate) event_emitter: Option<Arc<dyn multi_agent_core::traits::EventEmitter>>,
+    /// 工具输出拦截审计库（`TOOL_OUTPUT_BLOCKED` 记录落到此处）。
+    pub(crate) audit_store: Option<Arc<dyn multi_agent_governance::AuditStore>>,
 }
 
 impl ReActController {
@@ -106,6 +108,7 @@ impl ReActController {
             approval_gate: None,
             event_emitter: None,
             policy_engine: None,
+            audit_store: None,
         }
     }
 
@@ -621,7 +624,8 @@ Always think before acting. Be concise and focused on the goal."#
         // =====================================================================
         // Execute the tool
         // =====================================================================
-        let observation = if let Some(ref tools) = self.tools {
+        // 先拿到工具原始输出（不可信外部数据，严禁直接入史）。
+        let raw_observation = if let Some(ref tools) = self.tools {
             // Emit TOOL_EXEC_STARTED
             if let Some(emitter) = &self.event_emitter {
                 use multi_agent_core::events::{EventEnvelope, EventType};
@@ -672,6 +676,24 @@ Always think before acting. Be concise and focused on the goal."#
             }
         } else {
             format!("Tool '{}' not available (no tools configured)", name)
+        };
+
+        // 信任边界：工具原始输出不可直接入史——先注入复检，命中则拦截并记审计；
+        // 通过则定界为不可信数据区后再入史。
+        let observation = match crate::tool_output::screen_tool_output(&raw_observation).await? {
+            Some(reason) => {
+                tracing::warn!(
+                    tool = %name,
+                    reason = %reason,
+                    "Tool output blocked: injection detected"
+                );
+                if let Some(ref store) = self.audit_store {
+                    crate::tool_output::log_blocked_tool_output(store, session, &name, &reason)
+                        .await?;
+                }
+                crate::tool_output::blocked_tool_output_notice(&name, &reason)
+            }
+            None => crate::tool_output::delimit_tool_output(&name, &raw_observation),
         };
 
         session.history.push(HistoryEntry {
