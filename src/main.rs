@@ -88,23 +88,15 @@ async fn main() -> anyhow::Result<()> {
 
     // Secrets manager for encrypting API keys
     let secrets_path = std::path::PathBuf::from("secrets.json");
-    let master_key_bytes = if let Some(key) = &app_config.store.encryption.master_key {
-        use secrecy::ExposeSecret;
-        use sha2::Digest;
-        let key_str = key.expose_secret();
-        // Derive a fixed 32-byte key from the configured secret instead of padding it.
-        // secrets.json files written by versions that zero-padded the key directly need
-        // to be re-created under the new derivation.
-        tracing::warn!("Deriving secrets master key via SHA-256");
-        Some(sha2::Sha256::digest(key_str.as_bytes()).into())
-    } else {
-        None
-    };
-
     let secrets_manager: Arc<dyn multi_agent_governance::SecretsManager> = Arc::new(
-        multi_agent_governance::secrets::FilePersistentSecretsManager::new(
+        multi_agent_governance::secrets::FilePersistentSecretsManager::from_configured_key(
             secrets_path,
-            master_key_bytes,
+            app_config
+                .store
+                .encryption
+                .master_key
+                .as_ref()
+                .map(|key| key.expose_secret().as_str()),
         )
         .await?,
     );

@@ -84,7 +84,7 @@ crates/
 ## 🛠️ Getting Started
 
 ### Prerequisites
-- **Rust**: 1.75+
+- **Rust**: Current stable (the spec crate is also tested on Rust 1.92).
 - **Docker**: For dependencies (Redis, Qdrant, Jaeger)
 - **API Keys**: OpenAI, Anthropic, Cohere, or any custom LLM provider (dynamically scheduled via the Tiered Model Gateway).
 
@@ -144,6 +144,23 @@ curl -sf -X POST http://127.0.0.1:3000/v1/intent \
   -d '{"message":"ping"}'
 kill $PID
 ```
+
+### Upgrade notes: persisted credentials and browser origins
+
+Persisted provider credentials require a stable `store.encryption.master_key`.
+Before upgrading, the deployment owner should securely back up `secrets.json`
+and retain the existing configured master key. Startup accepts both the previous
+zero-padded/truncated derivation and the new SHA-256 derivation, validates every
+entry, then atomically rewrites legacy entries under the new derivation. An
+incorrect key or corrupt entry aborts startup without changing the file; do not
+delete it or re-enter provider keys to work around that failure. Rolling back to
+an older binary requires restoring the pre-upgrade encrypted-file backup too.
+
+`gateway.allowed_origins` now defaults to `http://localhost:3000` and
+`http://127.0.0.1:3000`, rather than `*`. Before deployment, the owner of any
+cross-origin browser client should list its exact origins (scheme, host and port)
+in the environment-specific config or `config/local.toml`. The same-origin
+embedded console does not need an additional origin entry.
 
 ## 📖 Usage Examples
 
