@@ -17,7 +17,7 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use multi_agent_governance::{AuditFilter, AuditStore, RbacConnector};
+use multi_agent_governance::{AuditFilter, AuditOutcome, AuditStore, RbacConnector};
 use multi_agent_governance::{PrivacyController, SecretsManager};
 use multi_agent_harness::scheduler::{QueueKind, Scheduler};
 use multi_agent_harness::schema::{OutputAssertion, Suite, TestCase};
@@ -1013,25 +1013,163 @@ pub struct WorkspaceStateResponse {
     pub verified: String,
 }
 
+/// Availability of one cognitive metric.
+///
+/// The project rule is simple: a metric is either computed from a real data
+/// source (`status: "ok"`, `value: Some(n)`) or reported as unavailable
+/// (`status: "unavailable"`, `value: None`) with a `reason`. Constants are
+/// never presented as live measurements. See `docs/cognitive-metrics.md` for
+/// the per-metric data source table.
+#[derive(Serialize)]
+pub struct CognitiveMetricState {
+    /// Measured value in percent (0-100), or `None` when no data source exists.
+    pub value: Option<u32>,
+    /// `"ok"` when measured, `"unavailable"` when no data source exists.
+    pub status: String,
+    /// Where the value comes from (or which source is missing).
+    pub source: String,
+    /// Why the metric is unavailable (only present when it is).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// How the value was computed (only present when measured).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct CognitiveMetricsResponse {
-    pub integrity_score: u32,
-    pub consensus_score: u32,
-    pub compliance_score: u32,
-    pub detection_rate: u32,
+    /// `"ok"` when every metric is measured, `"degraded"` when any metric is
+    /// unavailable.
+    pub status: String,
+    pub integrity: CognitiveMetricState,
+    pub consensus: CognitiveMetricState,
+    pub compliance: CognitiveMetricState,
+    pub detection: CognitiveMetricState,
+    /// Legacy flat projections for existing dashboard/API consumers.
+    /// `None` (JSON `null`) when the metric is unavailable — never a
+    /// placeholder constant.
+    pub integrity_score: Option<u32>,
+    pub consensus_score: Option<u32>,
+    pub compliance_score: Option<u32>,
+    pub detection_rate: Option<u32>,
 }
+
+/// Upper bound of audit entries scanned for the compliance computation.
+/// Keeps an unbounded audit log from turning a metrics scrape into a full
+/// table scan.
+const COMPLIANCE_SCAN_LIMIT: usize = 5000;
 
 #[derive(Deserialize)]
 pub struct AnomalyActionRequest {
     pub action: String,
 }
 
-async fn get_cognitive_metrics(State(_state): State<Arc<AdminState>>) -> Response {
+fn unavailable_metric(source: &str, reason: &str) -> CognitiveMetricState {
+    CognitiveMetricState {
+        value: None,
+        status: "unavailable".to_string(),
+        source: source.to_string(),
+        reason: Some(reason.to_string()),
+        detail: None,
+    }
+}
+
+fn measured_metric(value: u32, source: &str, detail: &str) -> CognitiveMetricState {
+    CognitiveMetricState {
+        value: Some(value),
+        status: "ok".to_string(),
+        source: source.to_string(),
+        reason: None,
+        detail: Some(detail.to_string()),
+    }
+}
+
+async fn get_cognitive_metrics(State(state): State<Arc<AdminState>>) -> Response {
+    // 1. Integrity: real hash-chain verification from the configured audit store.
+    //    Ok(true) = chain intact, Ok(false) = tamper detected, Err = unknown.
+    let integrity = match state.audit_store.verify_integrity().await {
+        Ok(true) => measured_metric(
+            100,
+            "AuditStore::verify_integrity (hash-chain check over persisted audit log)",
+            "verify_integrity() returned true: hash chain intact",
+        ),
+        Ok(false) => measured_metric(
+            0,
+            "AuditStore::verify_integrity (hash-chain check over persisted audit log)",
+            "verify_integrity() returned false: hash chain BROKEN, possible tampering",
+        ),
+        Err(e) => unavailable_metric(
+            "AuditStore::verify_integrity (hash-chain check over persisted audit log)",
+            &format!("integrity check failed: {e}"),
+        ),
+    };
+
+    // 2. Compliance: computed from real audit outcomes. Denied or errored
+    //    actions count against the score; an empty audit log means "no data",
+    //    not "100%".
+    let compliance = match state
+        .audit_store
+        .query(AuditFilter {
+            limit: Some(COMPLIANCE_SCAN_LIMIT),
+            ..Default::default()
+        })
+        .await
+    {
+        Ok(entries) => {
+            if entries.is_empty() {
+                unavailable_metric(
+                    "audit log outcomes via AuditStore::query",
+                    "no audit entries recorded yet; compliance cannot be computed",
+                )
+            } else {
+                let total = entries.len() as u64;
+                let clean = entries
+                    .iter()
+                    .filter(|e| matches!(e.outcome, AuditOutcome::Success))
+                    .count() as u64;
+                let score = ((clean * 100) / total) as u32;
+                measured_metric(
+                    score,
+                    "audit log outcomes via AuditStore::query",
+                    &format!("{clean}/{total} audited actions completed without denial or error"),
+                )
+            }
+        }
+        Err(e) => unavailable_metric(
+            "audit log outcomes via AuditStore::query",
+            &format!("audit query failed: {e}"),
+        ),
+    };
+
+    // 3. Consensus: no subsystem records consensus rounds or votes, so there
+    //    is no data source. Report unavailable instead of inventing a score.
+    let consensus = unavailable_metric(
+        "none: no consensus rounds are recorded by any subsystem",
+        "consensus is not instrumented; refusing to fabricate a score",
+    );
+
+    // 4. Detection: a detection rate needs a counted population of detector
+    //    evaluations (pass/fail tallies). Guardrail checks return in-memory
+    //    GuardrailResult values and no producer emits countable
+    //    `guardrail_violation` audit actions, so no rate can be computed.
+    let detection = unavailable_metric(
+        "none: no countable detector pass/fail tallies exist",
+        "detector evaluations are not counted anywhere; no numerator/denominator available",
+    );
+
+    let degraded = [&integrity, &compliance, &consensus, &detection]
+        .iter()
+        .any(|m| m.status != "ok");
     Json(CognitiveMetricsResponse {
-        integrity_score: 98,
-        consensus_score: 92,
-        compliance_score: 85,
-        detection_rate: 60,
+        status: if degraded { "degraded" } else { "ok" }.to_string(),
+        integrity_score: integrity.value,
+        consensus_score: consensus.value,
+        compliance_score: compliance.value,
+        detection_rate: detection.value,
+        integrity,
+        consensus,
+        compliance,
+        detection,
     })
     .into_response()
 }
@@ -1645,6 +1783,13 @@ async fn get_harness_run(State(state): State<Arc<AdminState>>, Path(id): Path<St
                     "cancelled": report.cancelled,
                     "total_tokens": report.total_tokens,
                 });
+            }
+            // Sealed verdict report: digests only, no customer plaintext.
+            // Old fields above are untouched; `sealed` is additive and the
+            // JSON itself is the exportable artefact (verify offline with
+            // `multi_agent_harness::sealed::verify_report`).
+            if let Some(sealed) = scheduler.sealed_report(&id) {
+                body["sealed"] = serde_json::to_value(&*sealed).unwrap_or(serde_json::Value::Null);
             }
             return Json(body).into_response();
         }

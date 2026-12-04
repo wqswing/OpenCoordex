@@ -8,6 +8,7 @@ use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt};
 use multi_agent_controller::ReActController;
 use multi_agent_core::traits::{ArtifactStore, SessionStore, ToolRegistry};
 use multi_agent_core::types::ToolRiskLevel;
+use multi_agent_gateway::auth::AuthConfig;
 use multi_agent_gateway::research::ResearchOrchestrator;
 use multi_agent_gateway::{DefaultRouter, GatewayConfig, GatewayServer, InMemorySemanticCache};
 use multi_agent_governance::approval::ChannelApprovalGate;
@@ -523,7 +524,10 @@ thresholds:
         Some(tx.clone()),
     ));
 
+    // Desktop backend also refuses to start without an explicit auth mode
+    // (GATEWAY_AUTH_MODE); see docs/gateway-auth.md.
     let server = GatewayServer::new(gateway_config.clone(), router, cache)
+        .with_auth_config(AuthConfig::from_env()?)
         .with_controller(controller)
         .with_admin(admin_state)
         .with_plugin_manager(plugin_manager)

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use multi_agent_controller::ReActController;
 use multi_agent_core::traits::{ArtifactStore, SessionStore, ToolRegistry};
+use multi_agent_gateway::auth::AuthConfig;
 use multi_agent_gateway::{DefaultRouter, GatewayConfig, GatewayServer, InMemorySemanticCache};
 use multi_agent_skills::{CalculatorTool, DefaultToolRegistry, EchoTool};
 use multi_agent_store::{
@@ -437,7 +438,11 @@ async fn main() -> anyhow::Result<()> {
 
     let (logs_tx, _logs_rx) = tokio::sync::broadcast::channel(100);
 
+    // Production refuses to start without an explicit auth mode:
+    // set GATEWAY_AUTH_MODE=disabled|hmac|jwks (see docs/gateway-auth.md).
+    let auth_config = AuthConfig::from_env()?;
     let server = GatewayServer::new(gateway_config.clone(), router, cache)
+        .with_auth_config(auth_config)
         .with_controller(controller)
         .with_logs_channel(logs_tx.clone())
         .with_approval_gate(approval_gate.clone())

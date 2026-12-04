@@ -17,12 +17,14 @@ use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
+use crate::auth::{gateway_auth_middleware, AuthConfig};
 use crate::idempotency::{IdempotencyLookup, IdempotencyStore};
 use crate::routing_policy::{
     RoutingContext, RoutingPolicyChannel, RoutingPolicyEngine, RoutingPolicyRelease,
     RoutingPolicyStore, RoutingRule,
 };
 use crate::scheduler::ControllerScheduler;
+use crate::trace;
 use multi_agent_core::{
     config::TlsConfig,
     traits::{Controller, IntentRouter, SemanticCache},
@@ -106,6 +108,11 @@ pub struct AppState {
     pub routing_policy_store: Option<Arc<RoutingPolicyStore>>,
     /// Tiered routing LLM client.
     pub tiered_client: Option<Arc<multi_agent_model_gateway::TieredRoutingLlmClient>>,
+    /// Enterprise IdP auth config protecting the public routes.
+    pub auth_config: Arc<AuthConfig>,
+    /// Auth load failure: when set, auth middleware returns 503 and `run()`
+    /// refuses to start. Never silently falls back to open access.
+    pub auth_init_error: Option<String>,
 }
 
 impl AppState {
@@ -139,6 +146,13 @@ impl GatewayServer {
         router: Arc<dyn IntentRouter>,
         cache: Arc<dyn SemanticCache>,
     ) -> Self {
+        // Enterprise auth is mandatory and fail-fast: a missing or illegal
+        // GATEWAY_AUTH_* config is recorded here (middleware answers 503) and
+        // rejected in run() so the process never serves unauthenticated traffic.
+        let (auth_config, auth_init_error) = match AuthConfig::from_env() {
+            Ok(cfg) => (Arc::new(cfg), None),
+            Err(e) => (Arc::new(AuthConfig::disabled()), Some(e.to_string())),
+        };
         Self {
             config,
             state: Arc::new(AppState {
@@ -157,6 +171,8 @@ impl GatewayServer {
                 controller_scheduler: Arc::new(ControllerScheduler::default()),
                 routing_policy_store: None,
                 tiered_client: None,
+                auth_config,
+                auth_init_error,
             }),
             metrics_handle: None,
             admin_state: None,
@@ -263,6 +279,16 @@ impl GatewayServer {
         self
     }
 
+    /// Set the enterprise auth config, overriding the env-loaded one.
+    /// Clears any recorded auth init error.
+    pub fn with_auth_config(mut self, config: AuthConfig) -> Self {
+        if let Some(state) = Arc::get_mut(&mut self.state) {
+            state.auth_config = Arc::new(config);
+            state.auth_init_error = None;
+        }
+        self
+    }
+
     /// Build the Axum router.
     pub fn build_router(&self) -> Router {
         // System Routes
@@ -312,9 +338,27 @@ impl GatewayServer {
             .nest("/v1/agent", agent_router)
             // Backward compatibility
             .route("/health", get(health_handler))
-            .route("/v1/chat", post(chat_handler))
-            .route("/v1/intent", post(intent_handler))
-            .route("/v1/webhook/:event_type", post(webhook_handler))
+            .route(
+                "/v1/chat",
+                post(chat_handler).route_layer(axum::middleware::from_fn_with_state(
+                    self.state.clone(),
+                    gateway_auth_middleware,
+                )),
+            )
+            .route(
+                "/v1/intent",
+                post(intent_handler).route_layer(axum::middleware::from_fn_with_state(
+                    self.state.clone(),
+                    gateway_auth_middleware,
+                )),
+            )
+            .route(
+                "/v1/webhook/:event_type",
+                post(webhook_handler).route_layer(axum::middleware::from_fn_with_state(
+                    self.state.clone(),
+                    gateway_auth_middleware,
+                )),
+            )
             .route(
                 "/v1/chat/completions",
                 post(openai_chat_completions_handler).route_layer(
@@ -429,6 +473,20 @@ impl GatewayServer {
 
     /// Run the server.
     pub async fn run(self) -> Result<()> {
+        // Fail fast on auth misconfiguration: never serve public routes
+        // without a verified enterprise auth setup.
+        if let Some(reason) = &self.state.auth_init_error {
+            return Err(multi_agent_core::Error::gateway(format!(
+                "gateway auth misconfigured ({reason}); refusing to start. \
+                 Set {mode}=disabled|hmac|jwks with the required settings; see docs/gateway-auth.md",
+                mode = crate::auth::ENV_AUTH_MODE,
+            )));
+        }
+        if let Err(e) = self.state.auth_config.validate() {
+            return Err(multi_agent_core::Error::gateway(format!(
+                "gateway auth invalid ({e}); refusing to start"
+            )));
+        }
         let addr = format!("{}:{}", self.config.host, self.config.port);
         if self.config.tls.enabled {
             use axum_server::tls_rustls::RustlsConfig;
@@ -1180,9 +1238,17 @@ async fn research_handler(
 /// Chat handler.
 async fn chat_handler(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(payload): Json<ChatRequest>,
 ) -> impl IntoResponse {
-    let trace_id = Uuid::new_v4().to_string();
+    let trace = match trace::resolve_trace_id(&headers) {
+        Ok(resolution) => resolution,
+        Err(invalid) => {
+            tracing::warn!(traceparent = %invalid.0, "Rejected chat request: malformed traceparent");
+            return trace::invalid_traceparent_response("malformed W3C traceparent value");
+        }
+    };
+    let trace_id = trace.trace_id.clone();
 
     tracing::info!(
         trace_id = %trace_id,
@@ -1222,23 +1288,25 @@ async fn chat_handler(
     {
         Ok(Some(cached_response)) => {
             tracing::info!(trace_id = %trace_id, workspace = %workspace_id, session = %session_id, "Cache hit");
-            return (
-                StatusCode::OK,
-                Json(ApiEnvelope::success(
-                    trace_id.clone(),
-                    ChatResponse {
-                        trace_id,
-                        intent: UserIntent::FastAction {
-                            tool_name: "cache".to_string(),
-                            args: serde_json::json!({}),
-                            user_id: payload.user_id.clone(),
+            return trace::respond(
+                (
+                    StatusCode::OK,
+                    Json(ApiEnvelope::success(
+                        trace_id.clone(),
+                        ChatResponse {
+                            trace_id,
+                            intent: UserIntent::FastAction {
+                                tool_name: "cache".to_string(),
+                                args: serde_json::json!({}),
+                                user_id: payload.user_id.clone(),
+                            },
+                            result: Some(AgentResult::Text(cached_response)),
+                            cached: true,
                         },
-                        result: Some(AgentResult::Text(cached_response)),
-                        cached: true,
-                    },
-                )),
-            )
-                .into_response();
+                    )),
+                ),
+                &trace,
+            );
         }
         Ok(None) => {
             tracing::debug!(trace_id = %trace_id, "Cache miss");
@@ -1283,17 +1351,19 @@ async fn chat_handler(
         }
         Err(e) => {
             tracing::error!(trace_id = %trace_id, error = %e, "Failed to classify intent");
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ApiEnvelope::success(
-                    trace_id.clone(),
-                    ApiErrorBody::new(ApiErrorCode::RoutingFailed, e.to_string(), true)
-                        .with_details(serde_json::json!({
-                            "user_id": payload.user_id,
-                        })),
-                )),
-            )
-                .into_response();
+            return trace::respond(
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(ApiEnvelope::success(
+                        trace_id.clone(),
+                        ApiErrorBody::new(ApiErrorCode::RoutingFailed, e.to_string(), true)
+                            .with_details(serde_json::json!({
+                                "user_id": payload.user_id,
+                            })),
+                    )),
+                ),
+                &trace,
+            );
         }
     };
 
@@ -1341,19 +1411,21 @@ async fn chat_handler(
         )))
     };
 
-    (
-        StatusCode::OK,
-        Json(ApiEnvelope::success(
-            trace_id.clone(),
-            ChatResponse {
-                trace_id,
-                intent,
-                result,
-                cached: false,
-            },
-        )),
+    trace::respond(
+        (
+            StatusCode::OK,
+            Json(ApiEnvelope::success(
+                trace_id.clone(),
+                ChatResponse {
+                    trace_id,
+                    intent,
+                    result,
+                    cached: false,
+                },
+            )),
+        ),
+        &trace,
     )
-        .into_response()
 }
 
 /// OpenAI-compatible chat completions request.
@@ -1571,31 +1643,43 @@ async fn openai_chat_completions_handler(
 /// Intent classification handler (for debugging/testing).
 async fn intent_handler(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(payload): Json<IntentRequest>,
 ) -> impl IntoResponse {
-    let trace_id = Uuid::new_v4().to_string();
+    let trace = match trace::resolve_trace_id(&headers) {
+        Ok(resolution) => resolution,
+        Err(invalid) => {
+            tracing::warn!(traceparent = %invalid.0, "Rejected intent request: malformed traceparent");
+            return trace::invalid_traceparent_response("malformed W3C traceparent value");
+        }
+    };
+    let trace_id = trace.trace_id.clone();
     let request = NormalizedRequest::text(&payload.message);
 
     match state.router.classify_detailed(&request).await {
         Ok((intent, routing_diagnostics)) => {
             tracing::debug!(trace_id = %trace_id, diagnostics = %routing_diagnostics, "Intent endpoint diagnostics");
-            (
-                StatusCode::OK,
-                Json(ApiEnvelope::success(
-                    trace_id.clone(),
-                    IntentResponse { trace_id, intent },
-                )),
+            trace::respond(
+                (
+                    StatusCode::OK,
+                    Json(ApiEnvelope::success(
+                        trace_id.clone(),
+                        IntentResponse { trace_id, intent },
+                    )),
+                ),
+                &trace,
             )
-                .into_response()
         }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiEnvelope::success(
-                trace_id,
-                ApiErrorBody::new(ApiErrorCode::RoutingFailed, e.to_string(), true),
-            )),
-        )
-            .into_response(),
+        Err(e) => trace::respond(
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ApiEnvelope::success(
+                    trace_id,
+                    ApiErrorBody::new(ApiErrorCode::RoutingFailed, e.to_string(), true),
+                )),
+            ),
+            &trace,
+        ),
     }
 }
 
@@ -1630,7 +1714,14 @@ async fn webhook_handler(
     Path(event_type): Path<String>,
     Json(payload): Json<WebhookPayload>,
 ) -> impl IntoResponse {
-    let trace_id = Uuid::new_v4().to_string();
+    let trace = match trace::resolve_trace_id(&headers) {
+        Ok(resolution) => resolution,
+        Err(invalid) => {
+            tracing::warn!(traceparent = %invalid.0, "Rejected webhook event: malformed traceparent");
+            return trace::invalid_traceparent_response("malformed W3C traceparent value");
+        }
+    };
+    let trace_id = trace.trace_id.clone();
 
     tracing::info!(
         trace_id = %trace_id,
@@ -1655,18 +1746,20 @@ async fn webhook_handler(
                 return (status, Json(record.body)).into_response();
             }
             IdempotencyLookup::Conflict => {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(ApiEnvelope::success(
-                        trace_id.clone(),
-                        ApiErrorBody::new(
-                            ApiErrorCode::Conflict,
-                            "Idempotency key reused with different payload",
-                            false,
-                        ),
-                    )),
-                )
-                    .into_response();
+                return trace::respond(
+                    (
+                        StatusCode::CONFLICT,
+                        Json(ApiEnvelope::success(
+                            trace_id.clone(),
+                            ApiErrorBody::new(
+                                ApiErrorCode::Conflict,
+                                "Idempotency key reused with different payload",
+                                false,
+                            ),
+                        )),
+                    ),
+                    &trace,
+                );
             }
             IdempotencyLookup::Miss => {}
         }
@@ -1738,7 +1831,7 @@ async fn webhook_handler(
         );
     }
 
-    (StatusCode::OK, Json(response_value)).into_response()
+    trace::respond((StatusCode::OK, Json(response_value)), &trace)
 }
 
 // =============================================================================
@@ -1807,14 +1900,15 @@ async fn approval_ws_handler(
     user: Option<axum::Extension<multi_agent_governance::rbac::UserContext>>,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
-    let user_ctx = user.map(|axum::Extension(u)| u).unwrap_or_else(|| {
-        multi_agent_governance::rbac::UserContext {
-            user_id: "anonymous_approver".to_string(),
-            roles: vec!["admin".to_string()],
-            permissions: vec!["*".to_string()],
-            session_id: None,
-        }
-    });
+    // Fail closed: with no authenticated identity there is no approver.
+    // (Previously this fell back to an all-powerful anonymous admin.)
+    let Some(axum::Extension(user_ctx)) = user else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            "approval channel requires authentication",
+        )
+            .into_response();
+    };
     ws.on_upgrade(move |socket| handle_approval_ws(state, user_ctx, socket))
 }
 
@@ -1978,7 +2072,14 @@ async fn approve_rest_handler(
     Path(request_id): Path<String>,
     Json(payload): Json<ApproveRequest>,
 ) -> impl IntoResponse {
-    let trace_id = Uuid::new_v4().to_string();
+    let trace = match trace::resolve_trace_id(&headers) {
+        Ok(resolution) => resolution,
+        Err(invalid) => {
+            tracing::warn!(traceparent = %invalid.0, "Rejected approval request: malformed traceparent");
+            return trace::invalid_traceparent_response("malformed W3C traceparent value");
+        }
+    };
+    let trace_id = trace.trace_id.clone();
     let idempotency_key = headers
         .get("Idempotency-Key")
         .and_then(|h| h.to_str().ok())
@@ -1999,18 +2100,20 @@ async fn approve_rest_handler(
                 return (status, Json(record.body)).into_response();
             }
             IdempotencyLookup::Conflict => {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(ApiEnvelope::success(
-                        trace_id.clone(),
-                        ApiErrorBody::new(
-                            ApiErrorCode::Conflict,
-                            "Idempotency key reused with different payload",
-                            false,
-                        ),
-                    )),
-                )
-                    .into_response();
+                return trace::respond(
+                    (
+                        StatusCode::CONFLICT,
+                        Json(ApiEnvelope::success(
+                            trace_id.clone(),
+                            ApiErrorBody::new(
+                                ApiErrorCode::Conflict,
+                                "Idempotency key reused with different payload",
+                                false,
+                            ),
+                        )),
+                    ),
+                    &trace,
+                );
             }
             IdempotencyLookup::Miss => {}
         }
@@ -2027,20 +2130,18 @@ async fn approve_rest_handler(
                     status.as_u16(),
                     value.clone(),
                 );
-                return (status, Json(value)).into_response();
+                return trace::respond((status, Json(value)), &trace);
             }
         }
-        (status, Json(wrapped)).into_response()
+        trace::respond((status, Json(wrapped)), &trace)
     };
 
-    let user_ctx = user.map(|axum::Extension(u)| u).unwrap_or_else(|| {
-        multi_agent_governance::rbac::UserContext {
-            user_id: "anonymous_approver".to_string(),
-            roles: vec!["admin".to_string()],
-            permissions: vec!["*".to_string()],
-            session_id: None,
-        }
-    });
+    // Fail closed: approving a request without an authenticated identity is
+    // refused outright. (Previously this fell back to an all-powerful
+    // anonymous admin.)
+    let Some(axum::Extension(user_ctx)) = user else {
+        return (StatusCode::UNAUTHORIZED, "approval requires authentication").into_response();
+    };
 
     let gate = match &state.approval_gate {
         Some(gate) => gate.clone(),
@@ -2131,6 +2232,7 @@ mod tests {
     use axum::body::Body;
     use axum::middleware::from_fn_with_state;
     use multi_agent_governance::StaticTokenRbacConnector;
+    use tower::ServiceExt;
 
     #[tokio::test]
     async fn test_bearer_auth_middleware_unauthorized() {
@@ -2171,6 +2273,8 @@ mod tests {
             controller_scheduler: Arc::new(ControllerScheduler::default()),
             routing_policy_store: None,
             tiered_client: None,
+            auth_config: Arc::new(AuthConfig::disabled()),
+            auth_init_error: None,
         });
 
         let app = Router::new()
@@ -2203,6 +2307,235 @@ mod tests {
             .unwrap();
         let response = app.oneshot(req).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    /// Regression: approving without an authenticated identity must be
+    /// refused, never executed as an all-powerful anonymous admin.
+    #[tokio::test]
+    async fn test_approve_rest_handler_rejects_anonymous() {
+        let state = Arc::new(AppState {
+            router: Arc::new(crate::DefaultRouter::new()),
+            cache: Arc::new(crate::InMemorySemanticCache::new(Arc::new(
+                multi_agent_model_gateway::MockLlmClient::new("dummy"),
+            ))),
+            controller: None,
+            rate_limiter: None,
+            approval_gate: None,
+            logs_channel: None,
+            policy_engine: None,
+            admin_state: None,
+            plugin_manager: None,
+            app_config: multi_agent_core::config::AppConfig::default(),
+            research_orchestrator: None,
+            idempotency_store: Arc::new(IdempotencyStore::new()),
+            controller_scheduler: Arc::new(ControllerScheduler::default()),
+            routing_policy_store: None,
+            tiered_client: None,
+            auth_config: Arc::new(AuthConfig::disabled()),
+            auth_init_error: None,
+        });
+        let response = approve_rest_handler(
+            State(state),
+            None,
+            HeaderMap::new(),
+            Path("req-1".to_string()),
+            Json(ApproveRequest {
+                nonce: "n".to_string(),
+                decision: "approved".to_string(),
+                reason: None,
+                reason_code: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    fn hmac_test_state() -> Arc<AppState> {
+        Arc::new(AppState {
+            router: Arc::new(crate::DefaultRouter::new()),
+            cache: Arc::new(crate::InMemorySemanticCache::new(Arc::new(
+                multi_agent_model_gateway::MockLlmClient::new("dummy"),
+            ))),
+            controller: None,
+            rate_limiter: None,
+            approval_gate: None,
+            logs_channel: None,
+            policy_engine: None,
+            admin_state: None,
+            plugin_manager: None,
+            app_config: multi_agent_core::config::AppConfig::default(),
+            research_orchestrator: None,
+            idempotency_store: Arc::new(IdempotencyStore::new()),
+            controller_scheduler: Arc::new(ControllerScheduler::default()),
+            routing_policy_store: None,
+            tiered_client: None,
+            auth_config: Arc::new(AuthConfig::hmac("test-secret")),
+            auth_init_error: None,
+        })
+    }
+
+    fn mint_test_token(secret: &str, exp_offset_secs: i64) -> String {
+        let now = chrono::Utc::now().timestamp();
+        let claims = serde_json::json!({
+            "sub": "alice",
+            "iss": "test-issuer",
+            "roles": ["admin", "analyst"],
+            "exp": now + exp_offset_secs,
+        });
+        jsonwebtoken::encode(
+            &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+            &claims,
+            &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes()),
+        )
+        .expect("mint test token")
+    }
+
+    fn chat_request(token: Option<&str>) -> axum::extract::Request {
+        use axum::http::Request;
+        let mut builder = Request::builder()
+            .method("POST")
+            .uri("/v1/chat")
+            .header("Content-Type", "application/json")
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                12345,
+            ))));
+        if let Some(t) = token {
+            builder = builder.header("Authorization", format!("Bearer {t}"));
+        }
+        builder
+            .body(Body::from(
+                serde_json::json!({"message": "hello"}).to_string(),
+            ))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_public_chat_requires_valid_bearer_token() {
+        let server = GatewayServer::new(
+            GatewayConfig::default(),
+            Arc::new(crate::DefaultRouter::new()),
+            Arc::new(crate::InMemorySemanticCache::new(Arc::new(
+                multi_agent_model_gateway::MockLlmClient::new("dummy"),
+            ))),
+        )
+        .with_auth_config(AuthConfig::hmac("test-secret"));
+        let app = server.build_router();
+
+        // No token -> 401.
+        let response = app.clone().oneshot(chat_request(None)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // Garbage token -> 401.
+        let response = app
+            .clone()
+            .oneshot(chat_request(Some("not-a-jwt")))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // Wrong secret -> 401.
+        let response = app
+            .clone()
+            .oneshot(chat_request(Some(&mint_test_token("wrong-secret", 3600))))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // Expired token -> 401.
+        let response = app
+            .clone()
+            .oneshot(chat_request(Some(&mint_test_token("test-secret", -120))))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // Valid HMAC token -> 200.
+        let response = app
+            .oneshot(chat_request(Some(&mint_test_token("test-secret", 3600))))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn test_gateway_auth_propagates_roles_to_extensions() {
+        use axum::middleware::from_fn_with_state;
+
+        async fn echo_roles(
+            user: Option<axum::Extension<crate::auth::AuthUser>>,
+            roles: Option<axum::Extension<multi_agent_governance::rbac::UserRoles>>,
+        ) -> impl IntoResponse {
+            let (user_id, roles) = match (user, roles) {
+                (Some(axum::Extension(u)), Some(axum::Extension(r))) => (u.user_id, r.roles),
+                _ => ("missing".to_string(), vec![]),
+            };
+            Json(serde_json::json!({"user_id": user_id, "roles": roles}))
+        }
+
+        let state = hmac_test_state();
+        let app = Router::new()
+            .route("/echo", get(echo_roles))
+            .layer(from_fn_with_state(state.clone(), gateway_auth_middleware))
+            .with_state(state);
+
+        let token = mint_test_token("test-secret", 3600);
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/echo")
+                    .header("Authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["user_id"], "alice");
+        assert_eq!(json["roles"], serde_json::json!(["admin", "analyst"]));
+    }
+
+    #[tokio::test]
+    async fn test_gateway_auth_init_error_returns_503() {
+        use axum::middleware::from_fn_with_state;
+
+        let mut state = hmac_test_state();
+        Arc::get_mut(&mut state)
+            .expect("sole owner")
+            .auth_init_error = Some("GATEWAY_AUTH_MODE is missing".to_string());
+        let app = Router::new()
+            .route("/", get(|| async { "ok" }))
+            .layer(from_fn_with_state(state.clone(), gateway_auth_middleware))
+            .with_state(state);
+
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/")
+                    .header(
+                        "Authorization",
+                        format!("Bearer {}", mint_test_token("test-secret", 3600)),
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"], "auth_misconfigured");
+        assert!(json["message"]
+            .as_str()
+            .unwrap()
+            .contains("GATEWAY_AUTH_MODE"));
     }
 }
 

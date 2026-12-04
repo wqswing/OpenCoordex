@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use axum::http::StatusCode;
 use multi_agent_controller::ReActController;
 use multi_agent_core::{ChatMessage, LlmClient, LlmResponse, LlmUsage, ToolRegistry};
+use multi_agent_gateway::auth::AuthConfig;
 use multi_agent_gateway::{DefaultRouter, GatewayConfig, GatewayServer, InMemorySemanticCache};
 use multi_agent_governance::AuditStore;
 use multi_agent_skills::{CalculatorTool, DefaultToolRegistry, EchoTool};
@@ -234,6 +235,7 @@ async fn test_system_semantic_cache() -> anyhow::Result<()> {
         router,
         cache,
     )
+    .with_auth_config(AuthConfig::disabled())
     .with_controller(controller);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
@@ -281,7 +283,8 @@ async fn test_system_health_check() -> anyhow::Result<()> {
     let router = Arc::new(DefaultRouter::new());
     let llm = Arc::new(ScriptedMockLlm::new(vec![]));
     let cache = Arc::new(InMemorySemanticCache::new(llm));
-    let server = GatewayServer::new(GatewayConfig::default(), router, cache);
+    let server = GatewayServer::new(GatewayConfig::default(), router, cache)
+        .with_auth_config(AuthConfig::disabled());
 
     let axum_router = server.build_router();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -324,7 +327,9 @@ async fn start_test_server(
         ..Default::default()
     };
 
-    let server = GatewayServer::new(config, router, cache).with_controller(controller);
+    let server = GatewayServer::new(config, router, cache)
+        .with_auth_config(AuthConfig::disabled())
+        .with_controller(controller);
 
     let axum_router = server.build_router();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -415,6 +420,7 @@ async fn test_system_llm_gateway_proxy_endpoint() -> anyhow::Result<()> {
     };
 
     let server = GatewayServer::new(config, router, cache)
+        .with_auth_config(AuthConfig::disabled())
         .with_admin(admin_state)
         .with_tiered_client(tiered_client);
 

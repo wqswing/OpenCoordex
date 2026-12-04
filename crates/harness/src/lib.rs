@@ -5,6 +5,7 @@
 //! ```text
 //! runner.rs    compat facade: HarnessRunner::new/run_test_case/run_suite
 //! scheduler.rs background runs: queues, per-run control, snapshots
+//! sealed.rs   sealed verdict reports: digests only, hash-bound, exportable
 //! suite.rs     orchestration: bounded concurrency, resume-skip, aggregation
 //! drive.rs     one case executed (the ONLY module touching the runtime)
 //! assert.rs    deterministic verdicts: bytes, no model, no network, no clock
@@ -29,6 +30,7 @@ pub mod progress;
 pub mod runner;
 pub mod scheduler;
 pub mod schema;
+pub mod sealed;
 pub mod suite;
 
 pub use runner::HarnessRunner;

@@ -295,6 +295,39 @@ async fn pause_freezes_progress_and_resume_finishes() {
 }
 
 #[tokio::test]
+async fn sealed_report_is_stored_and_verifies() {
+    use multi_agent_harness::sealed::{export_json, verify_report};
+    let sched = Scheduler::new(QueueKind::Fifo, 1);
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let id = sched
+        .submit(req(
+            suite_of(&["s0", "s1"]),
+            tag_llm("w", 10, &log, &calls),
+            0,
+            None,
+        ))
+        .await;
+    assert_eq!(
+        wait_terminal(&sched, &id, Duration::from_secs(20)).await,
+        RunState::Done
+    );
+    let sealed = sched
+        .sealed_report(&id)
+        .expect("finished run must be sealed");
+    assert_eq!(sealed.run_id, id);
+    assert_eq!(sealed.suite_id, "sched-test");
+    assert_eq!(sealed.cases.len(), 2);
+    assert!(sealed.cases.iter().all(|c| !c.skipped && c.passed));
+    assert_eq!(verify_report(&sealed), Ok(()));
+    // The exportable artefact carries digests, never the prompt text.
+    let exported = export_json(&sealed);
+    assert!(!exported.contains("say done"));
+    assert!(verify_report(&multi_agent_harness::sealed::import_json(&exported).unwrap()).is_ok());
+    // Unknown ids have no sealed report, like they have no result.
+    assert!(sched.sealed_report("sched-does-not-exist").is_none());
+}
+#[tokio::test]
 async fn delayed_does_not_start_before_run_at() {
     let sched = Scheduler::new(QueueKind::Delayed, 1);
     let log = Arc::new(Mutex::new(Vec::new()));

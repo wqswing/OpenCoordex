@@ -5,6 +5,7 @@
 //! including semantic caching and intent routing.
 
 pub mod audio;
+pub mod auth;
 pub mod idempotency;
 pub mod research;
 pub mod router;
@@ -12,9 +13,11 @@ pub mod routing_policy;
 pub mod scheduler;
 pub mod semantic_cache;
 pub mod server;
+pub mod trace;
 pub mod vision;
 
 pub use audio::{AudioFormat, AudioProcessor, TranscriptionResult};
+pub use auth::{AuthConfig, AuthError, AuthMode, AuthUser};
 pub use router::DefaultRouter;
 pub use semantic_cache::InMemorySemanticCache;
 pub use server::{GatewayConfig, GatewayServer};
