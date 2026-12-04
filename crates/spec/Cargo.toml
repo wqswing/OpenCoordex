@@ -1,0 +1,25 @@
+[package]
+name = "opencoordex-spec"
+version = "0.3.0"
+edition = "2021"
+# Lowest toolchain actually exercised. `u64::is_multiple_of` needs 1.87; we
+# have not built on anything older than 1.92, so that is what we claim.
+rust-version = "1.92"
+description = "opencoordex/v1 workflow spec: parser, validator, planner, digest, mock runner, audit chain"
+license = "Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/wqswing/OpenCoordex"
+keywords = ["workflow", "audit", "agents", "orchestration", "compliance"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "ocx-spec"
+path = "src/bin/ocx-spec.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_yaml = "0.9"
+sha2 = "0.10"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }

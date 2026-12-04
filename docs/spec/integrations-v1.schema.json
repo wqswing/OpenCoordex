@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencoordex.dev/spec/integrations-v1.schema.json",
+  "title": "OpenCoordex integration manifest (integrations-v1)",
+  "description": "Declarative support matrix for one external integration. Shape validation only; kind/protocol legality, residency and conformance requirements are additionally enforced by the reference check() implementation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "id", "version", "protocol", "residency", "capabilities", "models"],
+  "properties": {
+    "kind": {
+      "enum": [
+        "model_provider",
+        "tool_server",
+        "data_source",
+        "trigger",
+        "sink",
+        "identity_provider"
+      ]
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\\+([0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*))?$"
+    },
+    "protocol": {
+      "enum": [
+        "openai-compatible",
+        "anthropic",
+        "mcp-stdio",
+        "mcp-sse",
+        "http-webhook",
+        "sql",
+        "ldap",
+        "siem"
+      ]
+    },
+    "endpoint": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\S(?:.*\\S)?$",
+      "description": "HTTP(S)/LDAP URL, SQL connection string without credentials, or stdio command line."
+    },
+    "residency": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(\\*|[a-z]{2})$"
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_.:-]{0,63}$"
+      }
+    },
+    "models": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/model" }
+    },
+    "conformance": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*\\\\)(?!.*//)(?!.*(?:^|/)\\.\\.?(?:/|$)).+$",
+      "description": "Repository-relative path to the executable conformance suite."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "kind": { "const": "model_provider" } },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "protocol": { "enum": ["openai-compatible", "anthropic"] },
+          "models": { "minItems": 1 }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "kind": { "const": "tool_server" } },
+        "required": ["kind"]
+      },
+      "then": {
+        "required": ["conformance"],
+        "properties": {
+          "protocol": { "enum": ["mcp-stdio", "mcp-sse"] }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "kind": { "const": "data_source" } },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "protocol": { "enum": ["sql"] },
+          "models": { "maxItems": 0 }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "kind": { "const": "trigger" } },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "protocol": { "enum": ["http-webhook"] },
+          "models": { "maxItems": 0 }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "kind": { "const": "sink" } },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "protocol": { "enum": ["http-webhook", "siem"] },
+          "models": { "maxItems": 0 }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "kind": { "const": "identity_provider" } },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "protocol": { "enum": ["ldap"] },
+          "models": { "maxItems": 0 }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "protocol": { "not": { "const": "mcp-stdio" } }
+        },
+        "required": ["protocol"]
+      },
+      "then": {
+        "required": ["endpoint"]
+      }
+    }
+  ],
+  "$defs": {
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^\\S+$"
+        },
+        "context": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S(?:.*\\S)?$"
+        },
+        "price": { "$ref": "#/$defs/price" }
+      }
+    },
+    "price": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input", "output", "unit"],
+      "properties": {
+        "input": { "type": "number", "minimum": 0 },
+        "output": { "type": "number", "minimum": 0 },
+        "unit": { "const": "usd_per_mtok" }
+      }
+    }
+  }
+}

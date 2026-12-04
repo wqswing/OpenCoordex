@@ -1,0 +1,13 @@
+kind: tool_server
+id: mcp_filesystem
+version: "1.4.2"
+protocol: mcp-stdio
+endpoint: npx -y @modelcontextprotocol/server-filesystem /srv/workspaces
+residency:
+  - eu
+capabilities:
+  - files.read
+  - files.list
+  - files.search
+models: []
+conformance: conformance/mcp/filesystem-suite.yaml

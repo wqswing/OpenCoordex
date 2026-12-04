@@ -23,3 +23,9 @@
 /audit.db
 /audit.db-shm
 /audit.db-wal
+
+# --- opencoordex-spec (added by scripts/sync-to-upstream.sh) ---
+runs/
+*.jsonl
+!docs/spec/**/*.jsonl
+crates/spec/Cargo.lock

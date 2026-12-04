@@ -1,0 +1,177 @@
+apiVersion: opencoordex/v1
+kind: Workflow
+
+metadata:
+  id: vendor_onboarding
+  name: 供应商准入
+  version: 1.0.0
+  owner: procurement
+  description: 收集供应商资料、并行核验、风险评分、合规复核、签署归档。
+  labels:
+    domain: procurement
+    risk: medium
+    change_ticket: PROC-1042
+
+spec:
+  start: collect_profile
+
+  inputs:
+    - name: vendor_name
+      type: string
+      required: true
+      description: 供应商法定名称
+    - name: country
+      type: string
+      required: true
+      description: 注册地（ISO 3166-1 alpha-2）
+
+  limits:
+    deadline: 72h
+    maxParallel: 3
+    budget:
+      tokens: 120000
+      usd: 2.50
+
+  policy:
+    defaultLlmTier: standard
+    dataScope:
+      - vendor_db
+      - public_web
+    requireApprovalFor:
+      - write_external
+
+  nodes:
+    # ---- 1. 外部信息采集（会出网，受 egress 治理）----
+    - id: collect_profile
+      type: task
+      title: 收集供应商公开资料
+      uses: tool.web_fetch
+      dataClass: internal
+      effects:
+        - read_external
+        - network_egress
+      timeout: 5m
+      retries:
+        max: 2
+        backoff: exponential
+        retryOn:
+          - transient
+          - rate_limited
+      with:
+        query: "${inputs.vendor_name} ${inputs.country} 工商登记 股东 诉讼"
+      next:
+        - enrich_registry
+        - screen_sanctions
+
+    # ---- 2. 两条并行核验 ----
+    - id: enrich_registry
+      type: task
+      title: 工商登记核验
+      uses: tool.db_query
+      dataClass: confidential
+      effects:
+        - read_local
+      timeout: 2m
+      with:
+        source: vendor_db
+        entity: "${inputs.vendor_name}"
+      next:
+        - risk_profile
+
+    - id: screen_sanctions
+      type: task
+      title: 制裁与黑名单筛查
+      uses: tool.sanctions_check
+      dataClass: internal
+      effects:
+        - read_external
+        - network_egress
+      timeout: 3m
+      retries:
+        max: 1
+        backoff: fixed
+        retryOn:
+          - transient
+      next:
+        - risk_profile
+
+    # ---- 3. 会合并评分 ----
+    - id: risk_profile
+      type: join
+      title: 合并核验结果
+      waitFor:
+        - enrich_registry
+        - screen_sanctions
+      joinPolicy: all
+      next:
+        - assess
+
+    - id: assess
+      type: task
+      title: 生成风险评分
+      uses: llm.analyze
+      dataClass: confidential
+      effects:
+        - read_local
+      capability:
+        llm.tier: premium
+      timeout: 5m
+      next:
+        - when: "nodes.assess.outputs.risk <= 0.3"
+          to: auto_register
+          label: 低风险，自动准入
+        - when: "nodes.assess.outputs.risk > 0.3"
+          to: compliance_review
+          label: 需合规复核
+
+    # ---- 4. 人工决策（SOP 绑人）----
+    - id: compliance_review
+      type: gate
+      title: 合规复核
+      approvers:
+        - role:compliance_officer
+      quorum: 1
+      sla: 48h
+      onTimeout: escalate
+      separationOfDuty: true
+      next:
+        - when: "nodes.compliance_review.decision == 'approved'"
+          to: auto_register
+        - when: "nodes.compliance_review.decision == 'rejected'"
+          to: rejected
+
+    - id: auto_register
+      type: task
+      title: 登记准入结果
+      uses: tool.db_write
+      dataClass: confidential
+      effects:
+        - write_local
+      timeout: 2m
+      next:
+        - sign_contract
+
+    # ---- 5. 合同签署（写外部，强制审批）----
+    - id: sign_contract
+      type: task
+      title: 合同签署与归档
+      uses: tool.doc_sign
+      dataClass: restricted
+      effects:
+        - write_external
+        - network_egress
+      timeout: 10m
+      onError: compensate:rejected
+      next:
+        - approved
+
+    # ---- 6. 终态 ----
+    - id: approved
+      type: terminal
+      title: 准入通过
+      outcome: success
+
+    - id: rejected
+      type: terminal
+      title: 予以拒绝
+      outcome: failure
