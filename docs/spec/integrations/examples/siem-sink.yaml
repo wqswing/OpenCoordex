@@ -1,0 +1,12 @@
+kind: sink
+id: splunk_audit_eu
+version: "3.1.0"
+protocol: siem
+endpoint: https://siem.eu.acme.example/services/collector
+residency:
+  - eu
+capabilities:
+  - audit.export
+  - siem.hece
+models: []
+conformance: conformance/siem/hece-v1.yaml

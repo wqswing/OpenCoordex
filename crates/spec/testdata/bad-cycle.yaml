@@ -1,0 +1,10 @@
+apiVersion: opencoordex/v1
+kind: Workflow
+metadata: {id: bad_cycle, name: 环, version: 1.0.0, owner: qa}
+spec:
+  start: a
+  limits: {budget: {usd: 1.0}}
+  nodes:
+    - {id: a, type: task, title: 甲, uses: tool.x, effects: [read_local], next: [b]}
+    - {id: b, type: task, title: 乙, uses: tool.y, effects: [read_local], next: [a]}
+    - {id: z, type: terminal, title: 结束, outcome: success}

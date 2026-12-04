@@ -1,0 +1,153 @@
+apiVersion: opencoordex/v1
+kind: Workflow
+
+metadata:
+  id: invoice_exception
+  name: 发票异常处理
+  version: 1.2.0
+  owner: finance
+  description: 提取票面、三单匹配、按金额分流审批、入账，失败时冲销并转人工。
+  labels:
+    domain: finance
+    risk: high
+    change_ticket: FIN-2291
+
+spec:
+  start: ingest
+
+  inputs:
+    - name: invoice_id
+      type: string
+      required: true
+
+  limits:
+    deadline: 24h
+    maxParallel: 2
+    budget:
+      tokens: 40000
+      usd: 1.00
+
+  policy:
+    defaultLlmTier: fast
+    requireApprovalFor:
+      - write_external
+    allowedModels:
+      - gpt-4o-mini
+      - gpt-4o
+
+  nodes:
+    - id: ingest
+      type: task
+      title: 接收发票并去重
+      uses: tool.invoice_fetch
+      dataClass: confidential
+      effects:
+        - read_external
+      timeout: 2m
+      retries:
+        max: 3
+        backoff: exponential
+        retryOn:
+          - transient
+          - timeout
+      with:
+        invoice_id: "${inputs.invoice_id}"
+      next:
+        - extract
+
+    - id: extract
+      type: task
+      title: 票面信息提取
+      uses: llm.extract
+      dataClass: restricted
+      effects:
+        - read_local
+      timeout: 3m
+      retries:
+        max: 1
+        backoff: linear
+        retryOn:
+          - transient
+      with:
+        schema: invoice_v3
+      next:
+        - validate
+
+    - id: validate
+      type: task
+      title: 三单匹配（发票 / 订单 / 入库）
+      uses: tool.tri_match
+      dataClass: confidential
+      effects:
+        - read_local
+      timeout: 3m
+      onError: compensate:flag_exception
+      next:
+        - when: "nodes.validate.outputs.matched == true and nodes.extract.outputs.amount <= 10000"
+          to: auto_post
+          label: 小额且匹配，自动入账
+        - when: "nodes.extract.outputs.amount > 10000"
+          to: manager_review
+          label: 大额需复核
+        - when: "nodes.validate.outputs.matched == false"
+          to: flag_exception
+          label: 匹配失败
+
+    - id: manager_review
+      type: gate
+      title: 财务经理复核
+      approvers:
+        - role:finance_manager
+      quorum: 1
+      sla: 8h
+      onTimeout: escalate
+      separationOfDuty: true
+      next:
+        - when: "nodes.manager_review.decision == 'approved'"
+          to: auto_post
+        - when: "nodes.manager_review.decision == 'rejected'"
+          to: flag_exception
+
+    - id: auto_post
+      type: task
+      title: 记账入账
+      uses: tool.erp_post
+      dataClass: confidential
+      effects:
+        - write_local
+      timeout: 3m
+      onError: compensate:reverse_entry
+      next:
+        - posted
+
+    - id: reverse_entry
+      type: task
+      title: 冲销已入账分录
+      uses: tool.erp_reverse
+      dataClass: confidential
+      effects:
+        - write_local
+      timeout: 5m
+      next:
+        - flagged
+
+    - id: flag_exception
+      type: task
+      title: 标记异常并通知经办人
+      uses: tool.notify
+      dataClass: internal
+      effects:
+        - write_external
+      timeout: 1m
+      next:
+        - flagged
+
+    - id: posted
+      type: terminal
+      title: 入账完成
+      outcome: success
+
+    - id: flagged
+      type: terminal
+      title: 转人工处理
+      outcome: cancelled

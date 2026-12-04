@@ -13,6 +13,7 @@ members = [
     "crates/app/src-tauri",
     "crates/ecosystem",
     "crates/harness",
+    "crates/spec",
 ]
 
 [workspace.package]

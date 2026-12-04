@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenCoordex audit chain verifier</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0d10;
+    --panel: #12161c;
+    --line: #232b36;
+    --text: #e6edf3;
+    --muted: #8b98a9;
+    --ok: #3fb950;
+    --bad: #f85149;
+    --accent: #58a6ff;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(1200px 600px at 50% -10%, #16202c 0%, var(--bg) 60%);
+    color: var(--text);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 48px 20px 64px;
+  }
+  main { width: 100%; max-width: 760px; }
+  h1 { font-size: 22px; letter-spacing: -0.01em; margin: 0 0 6px; }
+  .lede { color: var(--muted); margin: 0 0 28px; font-size: 14px; }
+  .badge {
+    display: inline-block; font-family: var(--mono); font-size: 11px; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--accent); border: 1px solid #1f3a5c;
+    background: #0d1b2a; border-radius: 999px; padding: 2px 9px; margin-left: 8px;
+    vertical-align: 2px;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 20px; margin-bottom: 16px;
+  }
+  .drop {
+    border: 1.5px dashed #334155; border-radius: 10px; padding: 28px 20px; text-align: center;
+    cursor: pointer; transition: border-color .15s, background .15s; outline: none;
+  }
+  .drop:hover, .drop:focus-visible { border-color: var(--accent); }
+  .drop.over { border-color: var(--accent); background: #0f1b29; }
+  .drop strong { display: block; margin-bottom: 4px; }
+  .drop span { color: var(--muted); font-size: 13px; }
+  .files { display: grid; gap: 12px; margin-top: 18px; }
+  .file { display: flex; align-items: center; gap: 12px; font-size: 13px; }
+  .file label { width: 150px; color: var(--muted); flex: none; }
+  .file input[type=file] { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; }
+  .file input[type=file]::file-selector-button {
+    background: #1c2531; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 10px; margin-right: 10px; cursor: pointer; font-size: 12px;
+  }
+  .chosen { font-family: var(--mono); font-size: 11px; color: var(--muted); word-break: break-all; }
+  .actions { display: flex; gap: 10px; align-items: center; margin-top: 20px; }
+  button.primary {
+    background: var(--accent); color: #04121f; border: 0; border-radius: 8px;
+    padding: 10px 20px; font-weight: 650; font-size: 14px; cursor: pointer;
+  }
+  button.primary:disabled { background: #2b3644; color: #6b7787; cursor: not-allowed; }
+  button.ghost {
+    background: transparent; color: var(--muted); border: 1px solid var(--line);
+    border-radius: 8px; padding: 9px 14px; font-size: 13px; cursor: pointer;
+  }
+  #status { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .result { display: none; }
+  .result.show { display: block; }
+  .verdict { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+  .verdict .word { font-family: var(--mono); font-size: 20px; font-weight: 700; letter-spacing: .04em; }
+  .verdict.ok .word { color: var(--ok); }
+  .verdict.bad .word { color: var(--bad); }
+  .verdict .sub { color: var(--muted); font-size: 13px; }
+  dl.stats { display: grid; grid-template-columns: 110px 1fr; gap: 8px 14px; margin: 0 0 16px; }
+  dl.stats dt { color: var(--muted); font-size: 12px; }
+  dl.stats dd { margin: 0; font-family: var(--mono); font-size: 12px; word-break: break-all; }
+  ul.errors { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+  ul.errors li {
+    font-family: var(--mono); font-size: 12px; color: #ffb4ae; background: #2a1315;
+    border: 1px solid #5c1f23; border-radius: 8px; padding: 9px 11px; word-break: break-word;
+  }
+  details { margin-top: 16px; }
+  summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+  pre {
+    font-family: var(--mono); font-size: 11px; color: #b9c6d6; background: #0a0e13;
+    border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow: auto;
+    margin: 10px 0 0; white-space: pre-wrap; word-break: break-word;
+  }
+  footer { color: var(--muted); font-size: 12px; line-height: 1.7; }
+  footer code { font-family: var(--mono); color: #c3cedb; }
+  .copy {
+    background: none; border: 0; color: var(--accent); font-size: 11px; cursor: pointer;
+    padding: 0; margin-left: 6px; font-family: inherit;
+  }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>OpenCoordex audit chain verifier <span class="badge">wasm</span></h1>
+  <p class="lede">Drop an <code>events.jsonl</code> from <code>ocx-spec run</code>. Every byte stays in this
+  tab: the Rust verifier is compiled to WebAssembly and called directly, no server, no install.</p>
+
+  <section class="card">
+    <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose or drop audit files">
+      <strong>Drop events.jsonl here</strong>
+      <span>or click to choose &middot; an optional head.txt pins the expected chain head</span>
+    </div>
+
+    <div class="files">
+      <div class="file">
+        <label for="events">events.jsonl <span title="required">*</span></label>
+        <input id="events" type="file" accept=".jsonl,.ndjson,.json,text/plain,application/x-ndjson">
+      </div>
+      <div class="chosen" id="eventsName">no file selected</div>
+      <div class="file">
+        <label for="head">head (optional)</label>
+        <input id="head" type="file" accept=".txt,.hash,.sha256,text/plain">
+      </div>
+      <div class="chosen" id="headName">no file selected &mdash; the file's last hash is used</div>
+    </div>
+
+    <div class="actions">
+      <button id="verify" class="primary" disabled>Verify</button>
+      <button id="clear" class="ghost" type="button">Clear</button>
+      <span id="status">loading wasm&hellip;</span>
+    </div>
+    <p class="hint">Serve this directory over HTTP (<code>python3 -m http.server</code>); opening the page as
+    <code>file://</code> blocks the <code>fetch()</code> of the <code>.wasm</code>.</p>
+  </section>
+
+  <section id="result" class="card result" aria-live="polite">
+    <div class="verdict" id="verdict">
+      <span class="word" id="verdictWord">&mdash;</span>
+      <span class="sub" id="verdictSub"></span>
+    </div>
+    <dl class="stats">
+      <dt>events</dt><dd id="statEvents">&mdash;</dd>
+      <dt>head</dt><dd><span id="statHead">&mdash;</span><button class="copy" id="copyHead" type="button" hidden>copy</button></dd>
+      <dt>return code</dt><dd id="statRc">&mdash;</dd>
+      <dt>wasm</dt><dd id="statWasm">&mdash;</dd>
+    </dl>
+    <ul class="errors" id="errorList"></ul>
+    <details>
+      <summary>raw result JSON</summary>
+      <pre id="rawJson">{}</pre>
+    </details>
+  </section>
+
+  <footer>
+    Checks SHA-256 body hashes and <code>prev_hash</code> links. Does <strong>not</strong> check Ed25519
+    signatures and cannot prove the chain was not rewritten wholesale &mdash; supply a head hash you already
+    trust to catch truncation. See <code>README.md</code> for the full list of limits.
+  </footer>
+</main>
+
+<script>
+(() => {
+  "use strict";
+
+  const WASM_URL = "ocx_verify_wasm.wasm";
+  const $ = (id) => document.getElementById(id);
+
+  const ui = {
+    drop: $("drop"),
+    events: $("events"),
+    head: $("head"),
+    eventsName: $("eventsName"),
+    headName: $("headName"),
+    verify: $("verify"),
+    clear: $("clear"),
+    status: $("status"),
+    result: $("result"),
+    verdict: $("verdict"),
+    word: $("verdictWord"),
+    sub: $("verdictSub"),
+    statEvents: $("statEvents"),
+    statHead: $("statHead"),
+    statRc: $("statRc"),
+    statWasm: $("statWasm"),
+    copyHead: $("copyHead"),
+    errorList: $("errorList"),
+    rawJson: $("rawJson"),
+  };
+
+  let wasmPromise = null;
+  let wasmBytes = 0;
+
+  function loadWasm() {
+    if (!wasmPromise) {
+      wasmPromise = fetch(WASM_URL, { cache: "no-store" })
+        .then((r) => {
+          if (!r.ok) throw new Error(`fetch ${WASM_URL}: HTTP ${r.status}`);
+          return r.arrayBuffer();
+        })
+        .then((buf) => {
+          wasmBytes = buf.byteLength;
+          // No imports object: the module is self-contained by design.
+          return WebAssembly.instantiate(buf, {});
+        })
+        .then(({ instance }) => instance)
+        .catch((err) => {
+          wasmPromise = null;
+          throw err;
+        });
+    }
+    return wasmPromise;
+  }
+
+  function fmtBytes(n) {
+    return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KiB`;
+  }
+
+  function setName(el, file, fallback) {
+    el.textContent = file ? `${file.name} · ${fmtBytes(file.size)}` : fallback;
+    el.title = file ? file.name : "";
+  }
+
+  function refresh() {
+    const hasEvents = ui.events.files.length > 0;
+    ui.verify.disabled = !hasEvents;
+    setName(ui.eventsName, ui.events.files[0], "no file selected");
+    setName(ui.headName, ui.head.files[0], "no file selected — the file's last hash is used");
+    if (!wasmPromise && hasEvents) loadWasm().then(onWasmReady, onWasmFailed);
+  }
+
+  function onWasmReady(instance) {
+    ui.status.textContent = `wasm ready · ${fmtBytes(wasmBytes)}`;
+    ui.status.style.color = "";
+    ui.verify.dataset.ready = "1";
+  }
+
+  function onWasmFailed(err) {
+    ui.status.textContent = "wasm failed to load";
+    ui.status.style.color = "var(--bad)";
+    showFailure(err);
+  }
+
+  function assignFiles(files) {
+    for (const f of files) {
+      const lower = f.name.toLowerCase();
+      if (/\.(txt|hash|sha256)$/.test(lower)) {
+        ui.head.files = toFileList([f]);
+      } else {
+        ui.events.files = toFileList([f]);
+      }
+    }
+    refresh();
+  }
+
+  function toFileList(files) {
+    const dt = new DataTransfer();
+    for (const f of files) dt.items.add(f);
+    return dt.files;
+  }
+
+  function showFailure(err) {
+    ui.result.classList.add("show");
+    ui.verdict.className = "verdict bad";
+    ui.word.textContent = "ERROR";
+    ui.sub.textContent = "verifier could not run";
+    ui.statEvents.textContent = "—";
+    ui.statHead.textContent = "—";
+    ui.statRc.textContent = "—";
+    ui.copyHead.hidden = true;
+    ui.errorList.innerHTML = "";
+    const li = document.createElement("li");
+    li.textContent = String(err && err.message ? err.message : err);
+    ui.errorList.appendChild(li);
+    ui.rawJson.textContent = "";
+  }
+
+  async function runVerify() {
+    const eventsFile = ui.events.files[0];
+    if (!eventsFile) return;
+    const headFile = ui.head.files[0];
+
+    ui.verify.disabled = true;
+    ui.status.textContent = "verifying…";
+    ui.status.style.color = "";
+
+    let eventsPtr = 0, eventsLen = 0, headPtr = 0, headLen = 0;
+    try {
+      const instance = await loadWasm();
+      onWasmReady(instance);
+      const x = instance.exports;
+      const eventsBytes = new Uint8Array(await eventsFile.arrayBuffer());
+      const headBytes = headFile
+        ? new Uint8Array(await headFile.arrayBuffer())
+        : new Uint8Array(0);
+
+      // alloc() may grow memory; always take a fresh view afterwards.
+      eventsLen = eventsBytes.byteLength;
+      eventsPtr = eventsLen ? x.alloc(eventsLen) : 0;
+      if (eventsLen) new Uint8Array(x.memory.buffer, eventsPtr, eventsLen).set(eventsBytes);
+
+      headLen = headBytes.byteLength;
+      headPtr = headLen ? x.alloc(headLen) : 0;
+      if (headLen) new Uint8Array(x.memory.buffer, headPtr, headLen).set(headBytes);
+
+      const rc = x.verify(eventsPtr, eventsLen, headPtr, headLen);
+
+      const rptr = x.result_ptr();
+      const rlen = x.result_len();
+      const jsonBytes = new Uint8Array(x.memory.buffer, rptr, rlen).slice();
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(jsonBytes);
+
+      let out;
+      try {
+        out = JSON.parse(text);
+      } catch (e) {
+        throw new Error(`verifier returned invalid JSON: ${text.slice(0, 200)}`);
+      }
+      render(out, rc);
+      ui.status.textContent = `verified · ${fmtBytes(wasmBytes)} wasm`;
+    } catch (err) {
+      onWasmFailed(err);
+    } finally {
+      try {
+        const x = wasmPromise && (await wasmPromise).exports;
+        if (x) {
+          if (eventsPtr) x.dealloc(eventsPtr, eventsLen);
+          if (headPtr) x.dealloc(headPtr, headLen);
+        }
+      } catch (_) { /* instance unusable; nothing to free */ }
+      ui.verify.disabled = ui.events.files.length === 0;
+    }
+  }
+
+  function render(out, rc) {
+    const ok = out.ok === true;
+    ui.result.classList.add("show");
+    ui.verdict.className = "verdict " + (ok ? "ok" : "bad");
+    ui.word.textContent = ok ? "OK" : "BROKEN";
+    ui.sub.textContent = ok
+      ? "every body hash and prev_hash link checks out"
+      : "the chain does not verify — details below";
+
+    ui.statEvents.textContent = Number.isInteger(out.events) ? String(out.events) : "—";
+    ui.statHead.textContent = out.head || "—";
+    ui.statHead.title = out.head || "";
+    ui.copyHead.hidden = !out.head;
+    ui.statRc.textContent = `${rc} (${rc === 0 ? "ok" : rc === 1 ? "broken" : "bad input"})`;
+    ui.statWasm.textContent = fmtBytes(wasmBytes);
+
+    ui.errorList.innerHTML = "";
+    const errors = Array.isArray(out.errors) ? out.errors : [];
+    for (const e of errors) {
+      const li = document.createElement("li");
+      li.textContent = String(e);
+      ui.errorList.appendChild(li);
+    }
+    ui.rawJson.textContent = JSON.stringify(out, null, 2);
+  }
+
+  ui.events.addEventListener("change", refresh);
+  ui.head.addEventListener("change", refresh);
+
+  ui.verify.addEventListener("click", runVerify);
+
+  ui.clear.addEventListener("click", () => {
+    ui.events.value = "";
+    ui.head.value = "";
+    ui.result.classList.remove("show");
+    ui.errorList.innerHTML = "";
+    ui.rawJson.textContent = "{}";
+    refresh();
+    ui.status.textContent = wasmPromise ? `wasm ready · ${fmtBytes(wasmBytes)}` : "loading wasm…";
+  });
+
+  ui.drop.addEventListener("click", () => ui.events.click());
+  ui.drop.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ui.events.click(); }
+  });
+  ui.drop.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    ui.drop.classList.add("over");
+  });
+  ui.drop.addEventListener("dragleave", () => ui.drop.classList.remove("over"));
+  ui.drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    ui.drop.classList.remove("over");
+    if (e.dataTransfer && e.dataTransfer.files.length) assignFiles(e.dataTransfer.files);
+  });
+
+  ui.copyHead.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(ui.statHead.textContent || "");
+      ui.copyHead.textContent = "copied";
+      setTimeout(() => { ui.copyHead.textContent = "copy"; }, 1200);
+    } catch (_) { /* clipboard requires a secure context; ignore */ }
+  });
+
+  refresh();
+})();
+</script>
+</body>
+</html>

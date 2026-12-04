@@ -1,0 +1,64 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          { "key": "service.name", "value": { "stringValue": "vendor-portal" } }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": { "name": "openai-agents", "version": "0.3" },
+          "spans": [
+            {
+              "traceId": "5b8efff798038103d269b633813fc60c",
+              "spanId": "eee19b7ec3c1b174",
+              "name": "opencoordex.collect_profile",
+              "kind": 1,
+              "startTimeUnixNano": "1767225600000000000",
+              "endTimeUnixNano": "1767225607000000000",
+              "status": { "code": 1 },
+              "attributes": [
+                { "key": "gen_ai.request.model", "value": { "stringValue": "gpt-4o" } },
+                { "key": "gen_ai.system", "value": { "stringValue": "openai_eu" } },
+                { "key": "gen_ai.usage.input_tokens", "value": { "intValue": "548" } },
+                { "key": "gen_ai.usage.output_tokens", "value": { "intValue": "127" } }
+              ]
+            },
+            {
+              "traceId": "5b8efff798038103d269b633813fc60c",
+              "spanId": "eee19b7ec3c1b175",
+              "name": "opencoordex.assess",
+              "kind": 1,
+              "startTimeUnixNano": "1767225607000000000",
+              "endTimeUnixNano": "1767225614000000000",
+              "status": { "code": 1 },
+              "attributes": [
+                { "key": "gen_ai.request.model", "value": { "stringValue": "claude-sonnet" } },
+                { "key": "gen_ai.system", "value": { "stringValue": "anthropic_eu" } },
+                { "key": "gen_ai.usage.input_tokens", "value": { "intValue": "310" } },
+                { "key": "gen_ai.usage.output_tokens", "value": { "intValue": "301" } }
+              ]
+            },
+            {
+              "traceId": "5b8efff798038103d269b633813fc60c",
+              "spanId": "eee19b7ec3c1b176",
+              "name": "opencoordex.auto_register",
+              "kind": 1,
+              "startTimeUnixNano": "1767225614000000000",
+              "endTimeUnixNano": "1767225621000000000",
+              "status": { "code": 2 },
+              "status_message": "policy: write_external requires approval",
+              "attributes": [
+                { "key": "gen_ai.request.model", "value": { "stringValue": "gpt-4o" } },
+                { "key": "gen_ai.system", "value": { "stringValue": "openai_eu" } },
+                { "key": "gen_ai.usage.input_tokens", "value": { "intValue": "924" } },
+                { "key": "gen_ai.usage.output_tokens", "value": { "intValue": "369" } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

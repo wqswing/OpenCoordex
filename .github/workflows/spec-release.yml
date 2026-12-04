@@ -1,0 +1,151 @@
+name: Release
+
+# Cut a release by pushing a tag that matches crates/spec/Cargo.toml:
+#   git tag v0.3.0 && git push origin v0.3.0
+on:
+  push:
+    tags:
+      - "v*"
+
+# Least privilege by default; only the final job may write the release.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Gate: no release is published for a commit whose tests fail.
+  #
+  # NOTE on `--locked`: crates/spec/Cargo.lock is listed in .gitignore, so a
+  # clean checkout has no lock file and `cargo test --locked` aborts with
+  # "the lock file ... needs to be updated". This workflow therefore runs
+  # plain `cargo test`, which resolves dependencies and writes a lock file per
+  # run. To make releases reproducible: commit crates/spec/Cargo.lock, remove
+  # it from .gitignore, then change this step (and the build step below) to
+  # use `--locked`.
+  test:
+    name: cargo test (gate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.92.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/spec
+      - name: cargo test
+        run: cargo test --manifest-path crates/spec/Cargo.toml
+
+  build:
+    name: ${{ matrix.target }}
+    needs: test
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+          # Native arm64 runner rather than cross/QEMU: this crate is pure Rust
+          # with no C build scripts or -sys crates, so a native runner is
+          # faster, needs no Docker-in-Docker, and produces the artifact on the
+          # same architecture users will run it on. `ubuntu-24.04-arm` is a
+          # GitHub-hosted label (free for public repositories).
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+          - target: aarch64-apple-darwin
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.92.0"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/spec
+          key: ${{ matrix.target }}
+
+      # A v0.3.0 tag must not silently ship a 0.2.0 binary.
+      - name: Check tag matches crate version
+        shell: bash
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME#v}"
+          crate_version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' crates/spec/Cargo.toml | head -n 1)"
+          echo "tag=$tag crate=$crate_version"
+          if [ "$tag" != "$crate_version" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match crates/spec/Cargo.toml version ${crate_version}"
+            exit 1
+          fi
+
+      - name: Build
+        run: cargo build --release --manifest-path crates/spec/Cargo.toml --bin ocx-spec --target ${{ matrix.target }}
+
+      - name: Package and checksum
+        shell: bash
+        run: |
+          set -eu
+          # Asset names are intentionally unversioned:
+          #   releases/latest/download/<asset>
+          # is then a stable URL that install.sh can use without calling the
+          # GitHub API. The tag carries the version, the archive contains a
+          # VERSION file, and the binary reports its own version.
+          name="ocx-spec-${{ matrix.target }}"
+          stage="dist/${name}"
+          mkdir -p "${stage}"
+          cp "crates/spec/target/${{ matrix.target }}/release/ocx-spec" "${stage}/ocx-spec"
+          cp LICENSE NOTICE LICENSING.md "${stage}/"
+          printf '%s\n' "${GITHUB_REF_NAME#v}" > "${stage}/VERSION"
+          tar -czf "dist/${name}.tar.gz" -C "${stage}" .
+          rm -rf "${stage}"
+          cd dist
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256"
+          else
+            shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256"
+          fi
+          ls -l
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List assets
+        run: ls -l dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/*.sha256
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          # v0.3.0-rc1 and friends are marked as pre-releases.
+          prerelease: ${{ contains(github.ref_name, '-') }}

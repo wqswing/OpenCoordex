@@ -27,3 +27,9 @@
 *.log-shm
 *.log-wal
 /.hoplite/archive/
+
+# --- opencoordex-spec (added by scripts/sync-to-upstream.sh) ---
+runs/
+*.jsonl
+!docs/spec/**/*.jsonl
+crates/spec/Cargo.lock
