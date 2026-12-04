@@ -302,7 +302,17 @@ impl FilePersistentSecretsManager {
             file.write_all(encoded.as_bytes()).await?;
             file.sync_all().await?;
             drop(file);
-            tokio::fs::rename(&pending, &self.path).await
+            tokio::fs::rename(&pending, &self.path).await?;
+            #[cfg(unix)]
+            {
+                let parent = self
+                    .path
+                    .parent()
+                    .filter(|path| !path.as_os_str().is_empty())
+                    .unwrap_or_else(|| std::path::Path::new("."));
+                tokio::fs::File::open(parent).await?.sync_all().await?;
+            }
+            Ok::<(), std::io::Error>(())
         }
         .await;
         if result.is_err() {
@@ -378,6 +388,17 @@ mod tests {
                 .store("provider-two", "second-test-value")
                 .await
                 .unwrap();
+            let modern =
+                AesGcmSecretsManager::new(Some(sha2::Sha256::digest(key.as_bytes()).into()));
+            modern
+                .store("provider-modern", "modern-test-value")
+                .await
+                .unwrap();
+            let mut entries = legacy.inner.storage.lock().unwrap().clone();
+            entries.extend(modern.storage.lock().unwrap().clone());
+            tokio::fs::write(&path, serde_json::to_vec(&entries).unwrap())
+                .await
+                .unwrap();
             let before = tokio::fs::read(&path).await.unwrap();
 
             let migrated = FilePersistentSecretsManager::from_configured_key(&path, Some(key))
@@ -390,6 +411,14 @@ mod tests {
             assert_eq!(
                 migrated.retrieve("provider-two").await.unwrap().as_deref(),
                 Some("second-test-value")
+            );
+            assert_eq!(
+                migrated
+                    .retrieve("provider-modern")
+                    .await
+                    .unwrap()
+                    .as_deref(),
+                Some("modern-test-value")
             );
             let after = tokio::fs::read(&path).await.unwrap();
             assert_ne!(before, after);

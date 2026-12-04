@@ -155,6 +155,7 @@ entry, then atomically rewrites legacy entries under the new derivation. An
 incorrect key or corrupt entry aborts startup without changing the file; do not
 delete it or re-enter provider keys to work around that failure. Rolling back to
 an older binary requires restoring the pre-upgrade encrypted-file backup too.
+The secrets file's directory must be writable for atomic replacement.
 
 `gateway.allowed_origins` now defaults to `http://localhost:3000` and
 `http://127.0.0.1:3000`, rather than `*`. Before deployment, the owner of any
