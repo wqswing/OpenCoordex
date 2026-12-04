@@ -89,23 +89,15 @@ async fn main() -> anyhow::Result<()> {
 
     // Secrets manager for encrypting API keys
     let secrets_path = std::path::PathBuf::from("secrets.json");
-    let master_key_bytes = if let Some(key) = &app_config.store.encryption.master_key {
-        use secrecy::ExposeSecret;
-        let key_str = key.expose_secret();
-        let mut key_bytes = [0u8; 32];
-        // naive padding/truncation for demo
-        let bytes = key_str.as_bytes();
-        let len = bytes.len().min(32);
-        key_bytes[0..len].copy_from_slice(&bytes[0..len]);
-        Some(key_bytes)
-    } else {
-        None
-    };
-
     let secrets_manager: Arc<dyn multi_agent_governance::SecretsManager> = Arc::new(
-        multi_agent_governance::secrets::FilePersistentSecretsManager::new(
+        multi_agent_governance::secrets::FilePersistentSecretsManager::from_configured_key(
             secrets_path,
-            master_key_bytes,
+            app_config
+                .store
+                .encryption
+                .master_key
+                .as_ref()
+                .map(|key| key.expose_secret().as_str()),
         )
         .await?,
     );

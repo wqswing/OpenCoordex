@@ -644,7 +644,7 @@ async fn register_mcp(
 
 /// Remove MCP server.
 async fn remove_mcp(State(state): State<Arc<AdminState>>, Path(id): Path<String>) -> Response {
-    state.mcp_registry.unregister(&id);
+    let _ = state.mcp_registry.unregister(&id).await;
 
     let _ = state
         .audit_store
@@ -1390,7 +1390,7 @@ pub fn admin_api_router(state: Arc<AdminState>) -> Router {
         .with_state(state)
 }
 
-async fn dashboard_index() -> impl IntoResponse {
+pub async fn dashboard_index() -> impl IntoResponse {
     dashboard_assets(Path("index.html".to_string())).await
 }
 
