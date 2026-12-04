@@ -1383,8 +1383,13 @@ async fn run_harness_suite(
         }
     };
 
-    // Instantiate HarnessRunner
-    let runner = HarnessRunner::new(llm.clone(), tools.clone(), Some(llm.clone()));
+    // Instantiate HarnessRunner. The guardrail is installed so the
+    // `pii-governance` case exercises a real interception instead of hoping
+    // the raw model emits the literal string; progress goes to the log so a
+    // long suite is observable while it runs.
+    let runner = HarnessRunner::new(llm.clone(), tools.clone(), Some(llm.clone()))
+        .with_security(Arc::new(multi_agent_governance::PiiScanner::new()))
+        .with_progress(multi_agent_harness::progress::tracing_callback());
 
     // Execute suite
     let result = runner.run_suite(&suite).await;
@@ -1404,6 +1409,7 @@ async fn run_harness_suite(
                 "passed_cases": result.passed_cases,
                 "failed_cases": result.failed_cases,
                 "avg_latency_ms": result.avg_latency_ms,
+                "skipped_cases": result.skipped_cases,
                 "total_tokens": result.total_tokens,
             })),
             previous_hash: None,
