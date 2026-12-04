@@ -6,7 +6,7 @@ use axum::{
 use multi_agent_core::mocks::{MockRouter, MockSemanticCache};
 use multi_agent_core::traits::Controller;
 use multi_agent_core::types::{AgentResult, UserIntent};
-use multi_agent_gateway::{GatewayConfig, GatewayServer};
+use multi_agent_gateway::{AuthConfig, GatewayConfig, GatewayServer};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -131,7 +131,7 @@ async fn test_intent_endpoint() {
     let config = GatewayConfig::default();
     let router = Arc::new(MockRouter::complex_mission("find a place"));
     let cache = Arc::new(MockSemanticCache::new());
-    let server = GatewayServer::new(config, router, cache);
+    let server = GatewayServer::new(config, router, cache).with_auth_config(AuthConfig::disabled());
     let app = server.build_router();
 
     let response = app
@@ -167,7 +167,9 @@ async fn test_chat_endpoint_with_controller() {
     let cache = Arc::new(MockSemanticCache::new());
     let controller = Arc::new(MockController);
 
-    let server = GatewayServer::new(config, router, cache).with_controller(controller);
+    let server = GatewayServer::new(config, router, cache)
+        .with_controller(controller)
+        .with_auth_config(AuthConfig::disabled());
     let app = server.build_router();
 
     let response = app
@@ -235,7 +237,7 @@ async fn test_webhook_idempotency_replay_and_conflict() {
     let config = GatewayConfig::default();
     let router = Arc::new(MockRouter::complex_mission("test"));
     let cache = Arc::new(MockSemanticCache::new());
-    let server = GatewayServer::new(config, router, cache);
+    let server = GatewayServer::new(config, router, cache).with_auth_config(AuthConfig::disabled());
     let app = server.build_router();
 
     let key = "idem-webhook-1";
@@ -314,7 +316,9 @@ async fn test_scheduler_serializes_same_session() {
     let router = Arc::new(MockRouter::complex_mission("test"));
     let cache = Arc::new(MockSemanticCache::new());
     let controller = Arc::new(ConcurrencyController::new(100));
-    let server = GatewayServer::new(config, router, cache).with_controller(controller.clone());
+    let server = GatewayServer::new(config, router, cache)
+        .with_controller(controller.clone())
+        .with_auth_config(AuthConfig::disabled());
     let app = server.build_router();
 
     let req1 = Request::builder()
@@ -346,4 +350,159 @@ async fn test_scheduler_serializes_same_session() {
     assert_eq!(r1.unwrap().status(), StatusCode::OK);
     assert_eq!(r2.unwrap().status(), StatusCode::OK);
     assert_eq!(controller.max_active(), 1);
+}
+
+const VALID_TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+const INBOUND_TRACE_ID: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
+
+fn traced_app() -> axum::Router {
+    let config = GatewayConfig::default();
+    let router = Arc::new(MockRouter::complex_mission("test"));
+    let cache = Arc::new(MockSemanticCache::new());
+    GatewayServer::new(config, router, cache)
+        .with_auth_config(AuthConfig::disabled())
+        .build_router()
+}
+
+fn connect_info() -> axum::extract::ConnectInfo<std::net::SocketAddr> {
+    axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 12345)))
+}
+
+/// Valid `traceparent` must be reused: body trace id, `x-trace-id`, and
+/// `traceparent` response headers all carry the inbound trace id.
+#[tokio::test]
+async fn test_traceparent_reused_end_to_end() {
+    let app = traced_app();
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/intent")
+                .header("Content-Type", "application/json")
+                .header("traceparent", VALID_TRACEPARENT)
+                .extension(connect_info())
+                .body(Body::from(json!({"message": "test message"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let headers = response.headers().clone();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(json["trace_id"], INBOUND_TRACE_ID);
+    assert_eq!(json["data"]["trace_id"], INBOUND_TRACE_ID);
+    assert_eq!(
+        headers.get("x-trace-id").unwrap().to_str().unwrap(),
+        INBOUND_TRACE_ID
+    );
+    let outbound = headers
+        .get("traceparent")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        outbound.starts_with(&format!("00-{INBOUND_TRACE_ID}-")),
+        "response traceparent must reuse the trace id: {outbound}"
+    );
+}
+
+/// Same reuse guarantee on the chat path (logs + body + headers share one id).
+#[tokio::test]
+async fn test_chat_reuses_traceparent() {
+    let app = traced_app();
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/chat")
+                .header("Content-Type", "application/json")
+                .header("traceparent", VALID_TRACEPARENT)
+                .extension(connect_info())
+                .body(Body::from(json!({"message": "hello"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let headers = response.headers().clone();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(json["trace_id"], INBOUND_TRACE_ID);
+    assert_eq!(
+        headers.get("x-trace-id").unwrap().to_str().unwrap(),
+        INBOUND_TRACE_ID
+    );
+}
+
+/// Missing `traceparent`: gateway generates a fresh id and propagates it
+/// consistently across body and response headers.
+#[tokio::test]
+async fn test_missing_traceparent_generates_consistent_id() {
+    let app = traced_app();
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/intent")
+                .header("Content-Type", "application/json")
+                .extension(connect_info())
+                .body(Body::from(json!({"message": "test message"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let headers = response.headers().clone();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+
+    let generated = json["trace_id"].as_str().unwrap().to_string();
+    assert_eq!(generated.len(), 32);
+    assert!(generated.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_ne!(generated, INBOUND_TRACE_ID);
+    assert_eq!(
+        headers.get("x-trace-id").unwrap().to_str().unwrap(),
+        generated
+    );
+}
+
+/// Malformed `traceparent` is rejected with 400 — never silently replaced.
+#[tokio::test]
+async fn test_malformed_traceparent_rejected() {
+    for uri in ["/v1/intent", "/v1/chat"] {
+        let app = traced_app();
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("Content-Type", "application/json")
+                    .header("traceparent", "not-a-traceparent")
+                    .extension(connect_info())
+                    .body(Body::from(json!({"message": "hello"}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "for {uri}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"]["code"], "invalid_traceparent");
+    }
 }

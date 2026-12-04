@@ -1127,10 +1127,22 @@ async function loadCognitiveMetrics() {
         const res = await fetchWithAuth(`${API_BASE}/cognitive/metrics`);
         if (res.ok) {
             const data = await res.json();
-            document.getElementById('cog-stat-integrity').textContent = `${data.integrity_score}%`;
-            document.getElementById('cog-stat-consensus').textContent = `${data.consensus_score}%`;
-            document.getElementById('cog-stat-compliance').textContent = `${data.compliance_score}%`;
-            document.getElementById('cog-stat-detection').textContent = `${data.detection_rate}%`;
+            // Metrics without a data source arrive as null: show N/A with the
+            // reason as tooltip instead of a fabricated number. See
+            // docs/cognitive-metrics.md for the per-metric data source table.
+            const fmt = (m) => (m && m.value != null ? `${m.value}%` : 'N/A');
+            const tip = (id, m) => {
+                const el = document.getElementById(id);
+                if (el && m) el.title = m.status === 'ok' ? (m.detail || m.source) : (m.reason || m.source);
+            };
+            document.getElementById('cog-stat-integrity').textContent = fmt(data.integrity);
+            document.getElementById('cog-stat-consensus').textContent = fmt(data.consensus);
+            document.getElementById('cog-stat-compliance').textContent = fmt(data.compliance);
+            document.getElementById('cog-stat-detection').textContent = fmt(data.detection);
+            tip('cog-stat-integrity', data.integrity);
+            tip('cog-stat-consensus', data.consensus);
+            tip('cog-stat-compliance', data.compliance);
+            tip('cog-stat-detection', data.detection);
         }
     } catch (err) {
         console.error('Failed to load cognitive metrics', err);

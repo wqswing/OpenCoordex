@@ -107,3 +107,30 @@ async，返回 `run_id`，之后用 `snapshot()` 轮询进度。三种队列语�
   `suite.rs:45-58`）。
 - **内存边界**：async 结果保存在进程内记录里，大 suite 注意内存占用；
   进程退出即丢失，无跨进程恢复。
+
+## 封印报告（sealed report）
+
+`sealed.rs`：verdict 可导出、可离线校验的证据。`Scheduler` 在 run 到达
+terminal 状态时封印（`finish_ok`），`submit` 时只保留各 case 的
+`inputs_digest`（内存里也不留客户原文），`GET /api/harness/runs/:id`
+附带 `sealed` 字段（旧字段不动，`sealed` 是增量的；该 JSON 本身就是导出
+件）。
+
+- **内容**：canonical JSON，`schema`（`opencoordex.harness.sealed_report/v1`）、
+  `run_id`、`suite_id`、每 case 的 `id` / `passed` / `score` / `skipped`、
+  `inputs_digest` / `outputs_digest`（`sha256:`，对原文逐字节哈希）。
+  从不含 prompt 和实际输出原文；`skipped`（journal 命中或 cancel 未起跑）
+  的 `outputs_digest` 绑定空串（没有输出），`passed=false`。
+- **链头**：`prev_hash` 为创世值（`GENESIS`，`sha256:` + 64 个 `0`），
+  `head = sha256(canonical_body)`，body 是除 `head` 外全部字段的 canonical
+  形式（键排序、紧凑分隔，与 `spec::canonical` OCJ-1 同规则）。
+- **校验**：`sealed::verify_report(&report)` 只重算 canonical + 比对
+  `head`，无网络、无平台依赖，离线可验。任意一字节改动（verdict、`score`、
+  `id`、任一 digest、`prev_hash`）都验不过；digest 字段里塞原文会先倒在
+  格式检查上（不是 `sha256:` + 64 位 hex 即拒）。
+- **拒封印**：`seal_*` 在封印后断言 canonical 不含客户原文（长度 ≥ 8 的
+  prompt / 输出逐条检查），一旦检出直接返回 `Err`，绝不输出带原文的报告。
+- **完整性，不防抵赖**：只有哈希，没有签名——能证明“被改过”，不能证明
+  “谁封的”。`crates/spec` 侧已有 `sign.rs`（`ed25519-dalek`，见
+  `crates/spec/Cargo.toml`）；harness 为避免引入新的密码学依赖暂只做哈希
+  完整性，ed25519 签名是下一步（届时复用同一 crate，给 `head` 加签）。

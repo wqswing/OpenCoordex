@@ -220,6 +220,10 @@ async fn test_admin_harness_endpoints() {
     assert_eq!(result["total_cases"], 3);
 }
 
+/// Cognitive metrics must never serve placeholder constants.
+/// Empty store: integrity is really verified (InMemory chain is trivially
+/// intact -> 100), everything without a data source is `null` + `unavailable`,
+/// and the endpoint reports `degraded`.
 #[tokio::test]
 async fn test_admin_cognitive_endpoints() {
     let audit_store = Arc::new(InMemoryAuditStore::new());
@@ -266,7 +270,47 @@ async fn test_admin_cognitive_endpoints() {
         .await
         .unwrap();
     let metrics: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(metrics["integrity_score"], 98);
+
+    // No placeholder constants from the old implementation may survive.
+    for field in [
+        "integrity_score",
+        "consensus_score",
+        "compliance_score",
+        "detection_rate",
+    ] {
+        assert_ne!(
+            metrics[field],
+            Value::from(98),
+            "{field} must not be the old fake constant"
+        );
+        assert_ne!(
+            metrics[field],
+            Value::from(92),
+            "{field} must not be the old fake constant"
+        );
+        assert_ne!(
+            metrics[field],
+            Value::from(85),
+            "{field} must not be the old fake constant"
+        );
+        assert_ne!(
+            metrics[field],
+            Value::from(60),
+            "{field} must not be the old fake constant"
+        );
+    }
+    // Empty store: only integrity has a real source; the rest is unavailable.
+    assert_eq!(metrics["status"], "degraded");
+    assert_eq!(metrics["integrity_score"], 100);
+    assert_eq!(metrics["integrity"]["status"], "ok");
+    assert!(metrics["consensus_score"].is_null());
+    assert_eq!(metrics["consensus"]["status"], "unavailable");
+    assert!(metrics["consensus"]["reason"].is_string());
+    assert!(metrics["compliance_score"].is_null());
+    assert_eq!(metrics["compliance"]["status"], "unavailable");
+    assert!(metrics["detection_rate"].is_null());
+    assert_eq!(metrics["detection"]["status"], "unavailable");
+    assert!(metrics["detection"]["reason"].is_string());
 
     // 2. Check anomalies (should be empty initially)
     let response = app
@@ -429,6 +473,15 @@ async fn test_harness_async_submit_poll_cancel() {
     assert_eq!(report["passed"], 3, "all three cases pass: {report}");
     assert_eq!(report["failed"], 0);
     assert_eq!(report["skipped"], 0);
+    // The sealed report rides on the same GET: digests only, no plaintext,
+    // verifiable offline.
+    let (status, snapshot) = get_json(&app, format!("/api/harness/runs/{run_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(snapshot["sealed"]["run_id"], run_id);
+    assert!(snapshot["sealed"]["head"]
+        .as_str()
+        .unwrap()
+        .starts_with("sha256:"));
 
     // Delayed run stays Queued, then cancels cleanly.
     let (status, submitted) = post_json(
@@ -456,4 +509,173 @@ async fn test_harness_async_submit_poll_cancel() {
     let (status, snapshot) = get_json(&app, format!("/api/harness/runs/{delayed_id}")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(snapshot["state"], "Cancelled");
+}
+
+/// Seeded audit log: 3 successes + 1 denial must compute compliance = 75,
+/// proving the value comes from real audit data instead of a constant.
+#[tokio::test]
+async fn test_cognitive_compliance_computed_from_audit_log() {
+    use multi_agent_governance::{AuditEntry, AuditOutcome, AuditStore};
+
+    let audit_store = Arc::new(InMemoryAuditStore::new());
+    for (i, outcome) in [
+        AuditOutcome::Success,
+        AuditOutcome::Success,
+        AuditOutcome::Success,
+        AuditOutcome::Denied,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        audit_store
+            .log(AuditEntry {
+                id: format!("seed-{i}"),
+                timestamp: "2026-01-01T00:00:00Z".to_string(),
+                user_id: "tester".to_string(),
+                action: "execute_tool".to_string(),
+                resource: "tool-x".to_string(),
+                outcome,
+                metadata: None,
+                previous_hash: None,
+                hash: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    let state = Arc::new(AdminState {
+        audit_store,
+        rbac: Arc::new(NoOpRbacConnector),
+        metrics: None,
+        mcp_registry: Arc::new(McpRegistry::new()),
+        providers: Arc::new(RwLock::new(Vec::new())),
+        provider_store: None,
+        secrets: Arc::new(AesGcmSecretsManager::new(None)),
+        privacy_controller: None,
+        artifact_store: None,
+        session_store: None,
+        app_config: multi_agent_core::config::AppConfig::default(),
+        network_policy: Arc::new(RwLock::new(NetworkPolicy::default())),
+        llm_client: None,
+        tool_registry: None,
+        schedulers: Arc::new(multi_agent_admin::HarnessSchedulers::new()),
+    });
+    let app = multi_agent_admin::admin_router(state);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/cognitive/metrics")
+                .header("Authorization", "Bearer admin")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let metrics: Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(metrics["compliance_score"], 75);
+    assert_eq!(metrics["compliance"]["status"], "ok");
+    assert!(
+        metrics["compliance"]["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("3/4"),
+        "detail must show the real computation: {}",
+        metrics["compliance"]["detail"]
+    );
+    // Consensus/detection still have no source: degraded, never fabricated.
+    assert_eq!(metrics["status"], "degraded");
+    assert!(metrics["consensus_score"].is_null());
+    assert!(metrics["detection_rate"].is_null());
+}
+
+/// A broken audit hash chain must surface as integrity 0 (measured), not as
+/// a reassuring constant.
+#[tokio::test]
+async fn test_cognitive_integrity_zero_on_broken_chain() {
+    use multi_agent_governance::{AuditEntry, AuditFilter, AuditOutcome, AuditStore};
+
+    struct BrokenChainStore(InMemoryAuditStore);
+
+    #[async_trait::async_trait]
+    impl AuditStore for BrokenChainStore {
+        async fn log(&self, entry: AuditEntry) -> multi_agent_core::Result<()> {
+            self.0.log(entry).await
+        }
+        async fn query(&self, filter: AuditFilter) -> multi_agent_core::Result<Vec<AuditEntry>> {
+            self.0.query(filter).await
+        }
+        async fn verify_integrity(&self) -> multi_agent_core::Result<bool> {
+            Ok(false)
+        }
+    }
+
+    let inner = InMemoryAuditStore::new();
+    inner
+        .log(AuditEntry {
+            id: "seed-1".to_string(),
+            timestamp: "2026-01-01T00:00:00Z".to_string(),
+            user_id: "tester".to_string(),
+            action: "execute_tool".to_string(),
+            resource: "tool-x".to_string(),
+            outcome: AuditOutcome::Success,
+            metadata: None,
+            previous_hash: None,
+            hash: None,
+        })
+        .await
+        .unwrap();
+
+    let state = Arc::new(AdminState {
+        audit_store: Arc::new(BrokenChainStore(inner)),
+        rbac: Arc::new(NoOpRbacConnector),
+        metrics: None,
+        mcp_registry: Arc::new(McpRegistry::new()),
+        providers: Arc::new(RwLock::new(Vec::new())),
+        provider_store: None,
+        secrets: Arc::new(AesGcmSecretsManager::new(None)),
+        privacy_controller: None,
+        artifact_store: None,
+        session_store: None,
+        app_config: multi_agent_core::config::AppConfig::default(),
+        network_policy: Arc::new(RwLock::new(NetworkPolicy::default())),
+        llm_client: None,
+        tool_registry: None,
+        schedulers: Arc::new(multi_agent_admin::HarnessSchedulers::new()),
+    });
+    let app = multi_agent_admin::admin_router(state);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/cognitive/metrics")
+                .header("Authorization", "Bearer admin")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let metrics: Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(metrics["integrity_score"], 0);
+    assert_eq!(metrics["integrity"]["status"], "ok");
+    assert!(
+        metrics["integrity"]["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("BROKEN"),
+        "broken chain must be reported loudly: {}",
+        metrics["integrity"]["detail"]
+    );
 }

@@ -94,6 +94,10 @@ struct QueuedItem {
 struct Record {
     control: Arc<RunControl>,
     total: usize,
+    /// Kept so the finished run can be sealed without the suite itself:
+    /// only digests, never prompts (memory holds no customer plaintext).
+    suite_id: String,
+    inputs: Vec<(String, String)>,
     body: Mutex<RecordBody>,
 }
 
@@ -101,6 +105,7 @@ struct RecordBody {
     state: RunState,
     done: usize,
     result: Option<Arc<SuiteResult>>,
+    sealed: Option<Arc<crate::sealed::SealedReport>>,
 }
 
 struct Inner {
@@ -157,10 +162,23 @@ impl Scheduler {
         let record = Arc::new(Record {
             control: control.clone(),
             total,
+            suite_id: req.suite.id.clone(),
+            inputs: req
+                .suite
+                .cases
+                .iter()
+                .map(|c| {
+                    (
+                        c.id.clone(),
+                        crate::sealed::digest_bytes(c.prompt.as_bytes()),
+                    )
+                })
+                .collect(),
             body: Mutex::new(RecordBody {
                 state: RunState::Queued,
                 done: 0,
                 result: None,
+                sealed: None,
             }),
         });
         {
@@ -285,6 +303,18 @@ impl Scheduler {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         body.result.clone()
+    }
+
+    /// The sealed verdict report for a finished run: digests only, no raw
+    /// prompts or outputs. `None` until the run is terminal (or when
+    /// sealing failed — see `finish_ok`, which never drops the result).
+    pub fn sealed_report(&self, id: &str) -> Option<Arc<crate::sealed::SealedReport>> {
+        let record = get_record(&self.inner, id)?;
+        let body = record
+            .body
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        body.sealed.clone()
     }
 }
 
@@ -551,11 +581,23 @@ fn finish_ok(inner: &Arc<Inner>, id: &str, result: SuiteResult) {
     } else {
         RunState::Done
     };
+    // Seal now, while the suite digests kept at submit are still here. A
+    // seal failure must not drop the verdict: it is warned and the result
+    // is kept unsealed (the plaintext guard only trips on a real leak).
+    let sealed =
+        match crate::sealed::seal_with_digests(id, &record.suite_id, &record.inputs, &result) {
+            Ok(report) => Some(Arc::new(report)),
+            Err(e) => {
+                tracing::warn!(run_id = %id, error = %e, "sealed report skipped");
+                None
+            }
+        };
     let mut body = record
         .body
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     body.result = Some(Arc::new(result));
+    body.sealed = sealed;
     body.state = state;
 }
 

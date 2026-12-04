@@ -48,6 +48,10 @@ futures.workspace = true
 axum-server = { version = "0.8.0", features = ["tls-rustls"] }
 secrecy = "0.8"
 
+# Enterprise IdP authentication (OIDC JWT / HMAC JWT, no local user tables)
+jsonwebtoken.workspace = true
+toml.workspace = true
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util", "macros"] }
 multi_agent_skills = { workspace = true }
