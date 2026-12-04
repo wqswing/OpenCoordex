@@ -36,6 +36,7 @@ async fn test_admin_provider_crud_with_encryption() {
         network_policy: Arc::new(RwLock::new(NetworkPolicy::default())),
         llm_client: None,
         tool_registry: None,
+        schedulers: Arc::new(multi_agent_admin::HarnessSchedulers::new()),
     });
 
     let app = multi_agent_admin::admin_router(state);
@@ -99,7 +100,7 @@ async fn test_admin_provider_crud_with_encryption() {
         .await
         .unwrap();
     let list: Value = serde_json::from_slice(&body).unwrap();
-    assert!(list.as_array().unwrap().len() > 0);
+    assert!(!list.as_array().unwrap().is_empty());
 
     // 4. Delete provider
     let response = app
@@ -107,7 +108,7 @@ async fn test_admin_provider_crud_with_encryption() {
         .oneshot(
             Request::builder()
                 .method("DELETE")
-                .uri(&format!("/api/providers/{}", provider_id))
+                .uri(format!("/api/providers/{provider_id}"))
                 .header("Authorization", "Bearer admin")
                 .body(Body::empty())
                 .unwrap(),
@@ -169,6 +170,7 @@ async fn test_admin_harness_endpoints() {
         network_policy: Arc::new(RwLock::new(NetworkPolicy::default())),
         llm_client: Some(Arc::new(TestLlm)),
         tool_registry: Some(Arc::new(multi_agent_skills::DefaultToolRegistry::new())),
+        schedulers: Arc::new(multi_agent_admin::HarnessSchedulers::new()),
     });
 
     let app = multi_agent_admin::admin_router(state);
@@ -241,6 +243,7 @@ async fn test_admin_cognitive_endpoints() {
         network_policy: Arc::new(RwLock::new(NetworkPolicy::default())),
         llm_client: None,
         tool_registry: None,
+        schedulers: Arc::new(multi_agent_admin::HarnessSchedulers::new()),
     });
 
     let app = multi_agent_admin::admin_router(state);
@@ -300,4 +303,157 @@ async fn test_admin_cognitive_endpoints() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+/// Async scheduler API, end to end through the real router:
+/// submit -> 202, poll -> Done with a verdict report, delayed submit ->
+/// cancel -> Cancelled. Unknown ids and queues fail loudly.
+#[tokio::test]
+async fn test_harness_async_submit_poll_cancel() {
+    let audit_store = Arc::new(InMemoryAuditStore::new());
+    let rbac = Arc::new(NoOpRbacConnector);
+    let mcp_registry = Arc::new(McpRegistry::new());
+    let secrets = Arc::new(AesGcmSecretsManager::new(None));
+    let providers = Arc::new(RwLock::new(Vec::new()));
+
+    let state = Arc::new(AdminState {
+        audit_store,
+        rbac,
+        metrics: None,
+        mcp_registry,
+        providers,
+        provider_store: None,
+        secrets,
+        privacy_controller: None,
+        artifact_store: None,
+        session_store: None,
+        app_config: multi_agent_core::config::AppConfig::default(),
+        network_policy: Arc::new(RwLock::new(NetworkPolicy::default())),
+        llm_client: Some(Arc::new(TestLlm)),
+        tool_registry: Some(Arc::new(multi_agent_skills::DefaultToolRegistry::new())),
+        schedulers: Arc::new(multi_agent_admin::HarnessSchedulers::new()),
+    });
+
+    let app = multi_agent_admin::admin_router(state);
+
+    async fn post_json(
+        app: &axum::Router,
+        uri: &str,
+        body: serde_json::Value,
+    ) -> (axum::http::StatusCode, Value) {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer admin")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let value: Value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            // Error responses are plain text by design (fail loudly, not
+            // JSON-shaped failures); success bodies are always JSON.
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+        };
+        (status, value)
+    }
+
+    async fn get_json(app: &axum::Router, uri: String) -> (axum::http::StatusCode, Value) {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header("Authorization", "Bearer admin")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let value: Value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        (status, value)
+    }
+
+    // Unknown suite and unknown queue fail loudly, never silently.
+    let (status, _) = post_json(&app, "/api/harness/runs", json!({ "suite_id": "nope" })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = post_json(
+        &app,
+        "/api/harness/runs",
+        json!({ "suite_id": "diagnostic-suite", "queue": "nope" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = get_json(&app, "/api/harness/runs/sched-missing".to_string()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Submit FIFO; poll until Done.
+    let (status, submitted) = post_json(
+        &app,
+        "/api/harness/runs",
+        json!({ "suite_id": "diagnostic-suite" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let run_id = submitted["run_id"].as_str().unwrap().to_string();
+    assert!(run_id.starts_with("sched-"));
+
+    let mut report = Value::Null;
+    for _ in 0..150 {
+        let (status, snapshot) = get_json(&app, format!("/api/harness/runs/{run_id}")).await;
+        assert_eq!(status, StatusCode::OK);
+        if snapshot["state"] == "Done" {
+            report = snapshot["report"].clone();
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert_eq!(report["passed"], 3, "all three cases pass: {report}");
+    assert_eq!(report["failed"], 0);
+    assert_eq!(report["skipped"], 0);
+
+    // Delayed run stays Queued, then cancels cleanly.
+    let (status, submitted) = post_json(
+        &app,
+        "/api/harness/runs",
+        json!({ "suite_id": "diagnostic-suite", "queue": "delayed", "delay_secs": 300 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let delayed_id = submitted["run_id"].as_str().unwrap().to_string();
+    let (status, snapshot) = get_json(&app, format!("/api/harness/runs/{delayed_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(snapshot["state"], "Queued");
+    assert_eq!(snapshot["done"], 0);
+
+    let (status, snapshot) = post_json(
+        &app,
+        &format!("/api/harness/runs/{delayed_id}/cancel"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(snapshot["state"], "Cancelled");
+
+    let (status, snapshot) = get_json(&app, format!("/api/harness/runs/{delayed_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(snapshot["state"], "Cancelled");
 }

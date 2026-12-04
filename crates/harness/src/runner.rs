@@ -78,6 +78,9 @@ impl HarnessRunner {
             security: self.security.clone(),
             judge_llm: self.judge_llm.clone(),
             judge_is_generator: self.judge_is_generator,
+            // The compat facade runs to completion; per-run control is a
+            // scheduler concern (it installs its own control on submit).
+            control: None,
         }
     }
 

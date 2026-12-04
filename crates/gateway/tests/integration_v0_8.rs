@@ -38,6 +38,7 @@ async fn test_v0_8_features_integration() {
         )),
         llm_client: None,
         tool_registry: None,
+        schedulers: Arc::new(multi_agent_admin::HarnessSchedulers::new()),
     });
 
     // Initialize Gateway

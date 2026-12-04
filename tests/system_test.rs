@@ -402,6 +402,7 @@ async fn test_system_llm_gateway_proxy_endpoint() -> anyhow::Result<()> {
         )),
         llm_client: None,
         tool_registry: None,
+        schedulers: Arc::new(multi_agent_admin::HarnessSchedulers::new()),
     });
 
     let router = Arc::new(DefaultRouter::new());

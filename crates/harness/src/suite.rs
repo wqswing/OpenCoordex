@@ -11,10 +11,18 @@
 //!    trigger another agent execution.
 //! 4. **Every finished case hits the journal before the next line of the
 //!    report is computed**, so a kill loses at most the in-flight cases.
+//!
+//! 5. **Pause and cancel happen at case boundaries, never mid-LLM-call.**
+//!    When `SuiteContext.control` is set, a cancelled run stops spawning
+//!    (cases never spawned count as skipped, `SuiteResult.cancelled` is set)
+//!    and each spawned task waits out a pause before its case starts.
+//!    In-flight cases always finish.
 
+use crate::control::RunControl;
 use crate::drive::Driver;
 use crate::progress::{HarnessEvent, ProgressCallback};
 use crate::schema::{RunStatus, Suite, SuiteResult, SuiteRunConfig, TestCase, TestCaseResult};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use multi_agent_core::traits::{LlmClient, ToolRegistry};
@@ -29,6 +37,12 @@ pub struct SuiteContext {
     /// `true` when the judge is the same client that generated the answers.
     /// Recorded on every model-based verdict; hiding it would be worse.
     pub judge_is_generator: bool,
+    /// Case-boundary control: consulted before each case spawns (cancel) and
+    /// at the top of each spawned task (pause). `None` runs to completion —
+    /// the old behaviour, kept by the compat facade. The scheduler installs
+    /// one per run on submit. Pause/cancel never kill an in-flight case; the
+    /// case in the LLM call always finishes.
+    pub control: Option<Arc<RunControl>>,
 }
 
 /// Run every case in `suite` and aggregate. With the default config this is
@@ -56,63 +70,108 @@ pub async fn run_suite_with_config(
     };
 
     let concurrency = config.concurrency.max(1);
-    let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency));
+    // Control is only ever consulted here, between cases: before a spawn
+    // (cancel) and at the top of a spawned task (pause). Nothing below
+    // interrupts a case once it started.
+    let is_cancelled = || ctx.control.as_ref().is_some_and(|c| c.is_cancelled());
     let mut set = tokio::task::JoinSet::new();
 
+    // Pending work in input order. Spawning is lazy — a slot is filled only
+    // when a previous case finishes — so a cancel actually stops work
+    // instead of arriving after everything already spawned.
+    let mut pending: VecDeque<(usize, TestCase)> = suite
+        .cases
+        .iter()
+        .enumerate()
+        .map(|(index, case)| (index, case.clone()))
+        .collect();
     // (index, case, skipped?) — the report is rebuilt in input order below.
     let mut skipped = 0usize;
-    for (index, case) in suite.cases.iter().enumerate() {
-        if completed.contains(&case.id) {
-            emit(HarnessEvent::CaseSkipped {
+    let mut ordered: Vec<Option<TestCaseResult>> = (0..total).map(|_| None).collect();
+    loop {
+        while set.len() < concurrency {
+            let Some((index, case)) = pending.pop_front() else {
+                break;
+            };
+            if completed.contains(&case.id) {
+                emit(HarnessEvent::CaseSkipped {
+                    case_id: case.id.clone(),
+                    index,
+                    total,
+                });
+                skipped += 1;
+                continue;
+            }
+            if is_cancelled() {
+                // Cancelled before spawn: not an execution, not a pass.
+                // Everything still pending shares the fate, so the report
+                // still accounts for every case.
+                emit(HarnessEvent::CaseSkipped {
+                    case_id: case.id.clone(),
+                    index,
+                    total,
+                });
+                skipped += 1;
+                for (index, case) in pending.drain(..) {
+                    emit(HarnessEvent::CaseSkipped {
+                        case_id: case.id.clone(),
+                        index,
+                        total,
+                    });
+                    skipped += 1;
+                }
+                break;
+            }
+            emit(HarnessEvent::CaseStarted {
                 case_id: case.id.clone(),
                 index,
                 total,
             });
-            skipped += 1;
-            continue;
-        }
-        emit(HarnessEvent::CaseStarted {
-            case_id: case.id.clone(),
-            index,
-            total,
-        });
-        let permit_owner = semaphore.clone();
-        let ctx = ctx.clone();
-        let case = case.clone();
-        let cfg_timeout = config.case_timeout_secs;
-        let journal_dir = config.journal_dir.clone();
-        let progress = progress.cloned();
-        set.spawn(async move {
-            let _permit = permit_owner
-                .acquire_owned()
-                .await
-                .expect("semaphore closed");
-            let result = run_one_case(&ctx, &case, cfg_timeout).await;
-            if let Some(dir) = &journal_dir {
-                // A journal failure must not fail the case: the result is
-                // real, only its durable copy is missing. It is logged so the
-                // gap is visible instead of silent.
-                if let Err(e) = crate::journal::append(dir, &result) {
-                    tracing::warn!(case_id = %case.id, error = %e, "journal append failed");
+            let control = ctx.control.clone();
+            let ctx = ctx.clone();
+            let case_timeout = config.case_timeout_secs;
+            let journal_dir = config.journal_dir.clone();
+            let progress = progress.cloned();
+            set.spawn(async move {
+                // Case boundary: a paused run waits here, before any permit
+                // or LLM call. `true` means cancelled while waiting — the
+                // case never ran, so it is recorded nowhere.
+                if let Some(control) = &control {
+                    if control.wait_if_paused().await {
+                        return None;
+                    }
                 }
-            }
-            if let Some(cb) = &progress {
-                cb(HarnessEvent::CaseFinished {
-                    case_id: result.test_case_id.clone(),
-                    index,
-                    total,
-                    status: result.status,
-                    latency_ms: result.latency_ms,
-                });
-            }
-            (index, result)
-        });
-    }
-
-    let mut ordered: Vec<Option<TestCaseResult>> = (0..total).map(|_| None).collect();
-    while let Some(joined) = set.join_next().await {
+                let result = run_one_case(&ctx, &case, case_timeout).await;
+                if let Some(dir) = &journal_dir {
+                    // A journal failure must not fail the case: the result is
+                    // real, only its durable copy is missing. It is logged so
+                    // the gap is visible instead of silent.
+                    if let Err(e) = crate::journal::append(dir, &result) {
+                        tracing::warn!(case_id = %case.id, error = %e, "journal append failed");
+                    }
+                }
+                if let Some(cb) = &progress {
+                    cb(HarnessEvent::CaseFinished {
+                        case_id: result.test_case_id.clone(),
+                        index,
+                        total,
+                        status: result.status,
+                        latency_ms: result.latency_ms,
+                    });
+                }
+                Some((index, result))
+            });
+        }
+        let Some(joined) = set.join_next().await else {
+            break;
+        };
         match joined {
-            Ok((index, result)) => ordered[index] = Some(result),
+            Ok(Some((index, result))) => ordered[index] = Some(result),
+            Ok(None) => {
+                // Cancelled while paused before the case started: no verdict,
+                // no journal line, no progress event. The run-level
+                // `cancelled` flag below is what records that this happened.
+            }
             Err(e) => {
                 // A task only fails here if it panicked or was cancelled by
                 // the runtime itself — both are bugs, recorded loudly rather
@@ -152,6 +211,7 @@ pub async fn run_suite_with_config(
         total_tokens,
         results,
         skipped_cases: skipped,
+        cancelled: is_cancelled(),
     }
 }
 

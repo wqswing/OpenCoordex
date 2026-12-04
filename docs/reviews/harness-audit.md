@@ -14,6 +14,20 @@
 > guardrail wired in the admin plane so the PII case exercises an actual
 > interception. Still true: no scheduler/queue, cancelling means dropping the
 > future, durability is the journal rather than a supervisor.
+>
+>  **Update (scheduler 已落地并合入，`crates/harness/src/scheduler.rs`）：**
+>  上一段的“无调度器”已过时：新增单进程内 scheduler（`QueueKind::{Fifo,
+>  Priority, Delayed}`，`Scheduler::new(kind, max_runs)` 同步构造，async
+>  `submit(SubmitRequest)` 返回 `run_id` 后用 `snapshot` 轮询，状态机
+>  `RunState::{Queued, Running, Paused, Done, Failed(String), Cancelled}`），
+>  admin 新增 `POST /api/harness/runs`（202）/`GET`（跑完附 verdict 摘要）
+>  /`pause`/`resume`/`cancel` 路由，旧同步路由保留。修了什么：多 run 可排队并发、不再是“一次一 run”；
+>  边界是什么：暂停/取消只在 case 边界生效、在飞 case 跑完不被杀，async
+>  结果保存在进程内存（大 suite 注意内存），仍无多租户、仍无跨进程恢复。
+>  合并时另修了两处排队语义（T1 实物未覆盖）：cancel 排队中的 run 直接标
+>  `Cancelled`（移出队列，不会睡到 `run_at` 才醒），pause 排队中的 run 显
+>  `Paused`（dispatcher 跳过，不会静默启动）。历史正文（§1–§9）保持原样，
+>  记录的是 redesign 时点的核实结论。
 
 Repo: read-only copy at `/Users/antoniowu/.hermes/cache/scratch/oc`, upstream `4a4ad59` (2026-07-07).
 Size: 696 lines across `lib.rs` (7), `evaluator.rs` (232), `runner.rs` (360), `schema.rs` (97).

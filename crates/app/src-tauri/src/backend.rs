@@ -423,6 +423,7 @@ thresholds:
         network_policy: network_policy.clone(),
         llm_client: None,
         tool_registry: None,
+        schedulers: Arc::new(multi_agent_admin::HarnessSchedulers::new()),
     });
 
     // Composite Registry

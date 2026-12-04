@@ -151,4 +151,9 @@ pub struct SuiteResult {
     /// them. Skipped is neither passed nor failed — it means "already known".
     #[serde(default)]
     pub skipped_cases: usize,
+    /// `true` when the run stopped spawning before every case ran (cancelled
+    /// at a case boundary). In-flight cases still finished; the ones never
+    /// spawned are counted in `skipped_cases`.
+    #[serde(default)]
+    pub cancelled: bool,
 }
