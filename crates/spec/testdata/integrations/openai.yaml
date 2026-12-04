@@ -1,0 +1,25 @@
+kind: model_provider
+id: openai_eu
+version: "2.3.0"
+protocol: openai-compatible
+endpoint: https://eu.api.openai.com/v1
+residency:
+  - eu
+capabilities:
+  - chat.completions
+  - responses
+  - tools.function_calling
+models:
+  - id: gpt-4o
+    context: 128k
+    price:
+      input: 2.5
+      output: 10.0
+      unit: usd_per_mtok
+  - id: gpt-4o-mini
+    context: 128k
+    price:
+      input: 0.15
+      output: 0.6
+      unit: usd_per_mtok
+conformance: conformance/model-provider/openai-compatible.yaml

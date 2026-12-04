@@ -1,0 +1,16 @@
+kind: model_provider
+id: anthropic_eu
+version: "1.0.0"
+protocol: anthropic
+endpoint: https://api.anthropic.com/v1
+residency:
+  - eu
+capabilities:
+  - messages
+models:
+  - id: claude-sonnet
+    price:
+      input: 3.0
+      output: 15.0
+      unit: usd_per_mtok
+conformance: conformance/anthropic.yaml

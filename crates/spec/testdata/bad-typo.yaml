@@ -1,0 +1,9 @@
+apiVersion: opencoordex/v1
+kind: Workflow
+metadata: {id: bad_typo, name: 拼错, version: 1.0.0, owner: qa}
+spec:
+  start: a
+  limits: {budget: {tokens: 1000}}
+  nodes:
+    - {id: a, type: task, title: 甲, uses: tool.x, effetcs: [read_local], next: [z]}
+    - {id: z, type: terminal, title: 结束, outcome: success}

@@ -1,0 +1,10 @@
+apiVersion: opencoordex/v1
+kind: Workflow
+metadata: {id: bad_gate, name: 审批缺人, version: 1.0.0, owner: qa}
+spec:
+  start: a
+  limits: {budget: {tokens: 1000}}
+  nodes:
+    - {id: a, type: task, title: 甲, uses: tool.x, effects: [read_local], next: [g]}
+    - {id: g, type: gate, title: 复核, next: [z]}
+    - {id: z, type: terminal, title: 结束, outcome: success}

@@ -1,0 +1,10 @@
+# Keep the build context small and deterministic. The Dockerfile only needs
+# crates/spec plus the licence files at the repository root.
+.git
+.github
+**/target
+crates/spec/target
+runs
+dist
+*.tar.gz
+*.sha256

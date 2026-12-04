@@ -1,0 +1,197 @@
+apiVersion: opencoordex/v1
+kind: Workflow
+
+metadata:
+  id: incident_response
+  name: 生产事故响应
+  version: 0.9.0
+  owner: sre
+  description: 告警归一 → 分级 → 并行取证 → 关联 → 假设 → 指挥官决策 → 执行预案 → 验证。
+  labels:
+    domain: sre
+    risk: high
+    auto_approve: forbidden
+
+spec:
+  start: alert_normalize
+
+  inputs:
+    - name: alert_id
+      type: string
+      required: true
+    - name: service
+      type: string
+      required: true
+    - name: severity_hint
+      type: string
+      required: false
+      default: unknown
+
+  limits:
+    deadline: 4h
+    maxParallel: 3
+    budget:
+      tokens: 80000
+      usd: 3.00
+
+  policy:
+    defaultLlmTier: standard
+    dataScope:
+      - observability
+      - incident_db
+    requireApprovalFor:
+      - execute
+      - write_external
+
+  nodes:
+    # ---- 1. 归一与分级 ----
+    - id: alert_normalize
+      type: task
+      title: 告警归一化
+      uses: tool.alert_normalize
+      dataClass: internal
+      effects:
+        - read_external
+      timeout: 1m
+      retries:
+        max: 2
+        backoff: fixed
+        retryOn:
+          - transient
+      with:
+        alert_id: "${inputs.alert_id}"
+      next:
+        - triage
+
+    - id: triage
+      type: task
+      title: 事故分级
+      uses: llm.classify
+      dataClass: internal
+      effects:
+        - read_local
+      timeout: 2m
+      next:
+        - collect_logs
+        - collect_metrics
+        - collect_traces
+
+    # ---- 2. 三路并行取证 ----
+    - id: collect_logs
+      type: task
+      title: 拉取应用日志
+      uses: tool.log_query
+      dataClass: confidential
+      effects:
+        - read_external
+      timeout: 5m
+      retries:
+        max: 1
+        backoff: exponential
+        retryOn:
+          - timeout
+          - rate_limited
+      next:
+        - correlate
+
+    - id: collect_metrics
+      type: task
+      title: 拉取监控指标
+      uses: tool.metrics_query
+      dataClass: internal
+      effects:
+        - read_external
+      timeout: 3m
+      next:
+        - correlate
+
+    - id: collect_traces
+      type: task
+      title: 拉取链路追踪
+      uses: tool.trace_query
+      dataClass: confidential
+      effects:
+        - read_external
+      timeout: 3m
+      next:
+        - correlate
+
+    - id: correlate
+      type: join
+      title: 关联三路证据
+      waitFor:
+        - collect_logs
+        - collect_metrics
+        - collect_traces
+      joinPolicy: all
+      next:
+        - hypothesize
+
+    # ---- 3. 假设与决策 ----
+    - id: hypothesize
+      type: task
+      title: 生成根因假设
+      uses: llm.analyze
+      dataClass: confidential
+      effects:
+        - read_local
+      capability:
+        llm.tier: premium
+      timeout: 5m
+      next:
+        - commander_decision
+
+    - id: commander_decision
+      type: gate
+      title: 事故指挥官决策
+      approvers:
+        - role:incident_commander
+      quorum: 1
+      sla: 15m
+      onTimeout: escalate
+      separationOfDuty: true
+      next:
+        - when: "nodes.commander_decision.decision == 'approved'"
+          to: run_runbook
+          label: 批准执行预案
+        - when: "nodes.commander_decision.decision == 'rejected'"
+          to: escalated
+          label: 维持观察并升级
+
+    # ---- 4. 执行与验证 ----
+    - id: run_runbook
+      type: task
+      title: 执行恢复预案
+      uses: subflow:runbook_restart
+      dataClass: restricted
+      effects:
+        - execute
+      timeout: 20m
+      onError: compensate:escalated
+      next:
+        - verify
+
+    - id: verify
+      type: task
+      title: 验证恢复
+      uses: tool.slo_check
+      dataClass: internal
+      effects:
+        - read_external
+      timeout: 5m
+      next:
+        - when: "nodes.verify.outputs.recovered == true"
+          to: resolved
+        - when: "nodes.verify.outputs.recovered == false"
+          to: escalated
+
+    # ---- 5. 终态 ----
+    - id: resolved
+      type: terminal
+      title: 事故关闭
+      outcome: success
+
+    - id: escalated
+      type: terminal
+      title: 升级至人工值班
+      outcome: failure
