@@ -1799,14 +1799,15 @@ async fn approval_ws_handler(
     user: Option<axum::Extension<multi_agent_governance::rbac::UserContext>>,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
-    let user_ctx = user.map(|axum::Extension(u)| u).unwrap_or_else(|| {
-        multi_agent_governance::rbac::UserContext {
-            user_id: "anonymous_approver".to_string(),
-            roles: vec!["admin".to_string()],
-            permissions: vec!["*".to_string()],
-            session_id: None,
-        }
-    });
+    // Fail closed: with no authenticated identity there is no approver.
+    // (Previously this fell back to an all-powerful anonymous admin.)
+    let Some(axum::Extension(user_ctx)) = user else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            "approval channel requires authentication",
+        )
+            .into_response();
+    };
     ws.on_upgrade(move |socket| handle_approval_ws(state, user_ctx, socket))
 }
 
@@ -2025,14 +2026,12 @@ async fn approve_rest_handler(
         (status, Json(wrapped)).into_response()
     };
 
-    let user_ctx = user.map(|axum::Extension(u)| u).unwrap_or_else(|| {
-        multi_agent_governance::rbac::UserContext {
-            user_id: "anonymous_approver".to_string(),
-            roles: vec!["admin".to_string()],
-            permissions: vec!["*".to_string()],
-            session_id: None,
-        }
-    });
+    // Fail closed: approving a request without an authenticated identity is
+    // refused outright. (Previously this fell back to an all-powerful
+    // anonymous admin.)
+    let Some(axum::Extension(user_ctx)) = user else {
+        return (StatusCode::UNAUTHORIZED, "approval requires authentication").into_response();
+    };
 
     let gate = match &state.approval_gate {
         Some(gate) => gate.clone(),
@@ -2195,6 +2194,46 @@ mod tests {
             .unwrap();
         let response = app.oneshot(req).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    /// Regression: approving without an authenticated identity must be
+    /// refused, never executed as an all-powerful anonymous admin.
+    #[tokio::test]
+    async fn test_approve_rest_handler_rejects_anonymous() {
+        let state = Arc::new(AppState {
+            router: Arc::new(crate::DefaultRouter::new()),
+            cache: Arc::new(crate::InMemorySemanticCache::new(Arc::new(
+                multi_agent_model_gateway::MockLlmClient::new("dummy"),
+            ))),
+            controller: None,
+            rate_limiter: None,
+            approval_gate: None,
+            logs_channel: None,
+            policy_engine: None,
+            admin_state: None,
+            plugin_manager: None,
+            app_config: multi_agent_core::config::AppConfig::default(),
+            research_orchestrator: None,
+            idempotency_store: Arc::new(IdempotencyStore::new()),
+            controller_scheduler: Arc::new(ControllerScheduler::default()),
+            routing_policy_store: None,
+            tiered_client: None,
+        });
+        let response = approve_rest_handler(
+            State(state),
+            None,
+            HeaderMap::new(),
+            Path("req-1".to_string()),
+            Json(ApproveRequest {
+                nonce: "n".to_string(),
+                decision: "approved".to_string(),
+                reason: None,
+                reason_code: None,
+            }),
+        )
+        .await
+        .into_response();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 }
 
