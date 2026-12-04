@@ -25,6 +25,7 @@ use multi_agent_core::{
     },
     Error, Result,
 };
+use multi_agent_governance::rbac::UserContext;
 
 use crate::capability::AgentCapability;
 
@@ -89,6 +90,10 @@ pub struct ReActController {
     pub(crate) event_emitter: Option<Arc<dyn multi_agent_core::traits::EventEmitter>>,
     /// 工具输出拦截审计库（`TOOL_OUTPUT_BLOCKED` 记录落到此处）。
     pub(crate) audit_store: Option<Arc<dyn multi_agent_governance::AuditStore>>,
+    /// 调用者身份（网关鉴权透传的 UserContext，含 roles）。`None` = 无身份。
+    pub(crate) caller_context: Option<UserContext>,
+    /// 与 ToolRegistry 共享的访问策略表。`None` = 不做角色过滤（向后兼容）。
+    pub(crate) access_policies: Option<multi_agent_skills::access::PolicyTable>,
 }
 
 impl ReActController {
@@ -109,6 +114,8 @@ impl ReActController {
             event_emitter: None,
             policy_engine: None,
             audit_store: None,
+            caller_context: None,
+            access_policies: None,
         }
     }
 
@@ -404,6 +411,75 @@ Always think before acting. Be concise and focused on the goal."#
         Ok(())
     }
 
+    /// 身份链门禁：按调用者角色检查工具可见性。
+    ///
+    /// 返回拒绝原因（`None` = 放行或未配置策略表）。拒绝时已写审计
+    /// （`TOOL_EXECUTE_DENIED`）。未配置策略表时直接放行（向后兼容）。
+    async fn role_denial_reason(&self, tool_name: &str) -> Result<Option<String>> {
+        use multi_agent_skills::access::{
+            denial_for_registry, log_access_denial, AUDIT_ACTION_TOOL_EXECUTE_DENIED,
+        };
+        let denial = denial_for_registry(
+            self.tools.as_ref(),
+            self.access_policies.as_ref(),
+            self.caller_context.as_ref(),
+            tool_name,
+        )
+        .await?;
+        let Some(denial) = denial else {
+            return Ok(None);
+        };
+        tracing::warn!(
+            tool = %tool_name,
+            user = self.caller_context.as_ref().map(|c| c.user_id.as_str()).unwrap_or("anonymous"),
+            reason = denial.reason(),
+            "Tool call denied by role filter"
+        );
+        if let Some(ref store) = self.audit_store {
+            log_access_denial(
+                store,
+                AUDIT_ACTION_TOOL_EXECUTE_DENIED,
+                tool_name,
+                self.caller_context.as_ref(),
+                denial,
+            )
+            .await?;
+        }
+        let risk = match self.tools {
+            Some(ref tools) => tools.get_risk_level(tool_name).await,
+            None => ToolRiskLevel::Low,
+        };
+        Ok(Some(denial.describe(risk)))
+    }
+
+    /// 把一次角色拒绝转为观察区记录（与人工拒绝同构：入史、agent 自适应继续）。
+    fn push_role_denied_observation(
+        &self,
+        session: &mut Session,
+        name: &str,
+        args: serde_json::Value,
+        reason: &str,
+    ) {
+        let observation = format!(
+            "Tool '{name}' is not available to your role ({reason}). \
+             It is hidden from your tool list — do not retry it; \
+             use a visible tool or finish."
+        );
+        session.history.push(HistoryEntry {
+            role: "user".to_string(),
+            content: Arc::new(format!("OBSERVATION: {observation}")),
+            tool_call: Some(ToolCallInfo {
+                name: name.to_string(),
+                arguments: args,
+                result: Some(Arc::new(observation.clone())),
+            }),
+            timestamp: chrono_timestamp(),
+        });
+        if let Some(ref mut task_state) = session.task_state {
+            task_state.observations.push(Arc::new(observation));
+        }
+    }
+
     async fn handle_tool_call(
         &self,
         session: &mut Session,
@@ -411,6 +487,12 @@ Always think before acting. Be concise and focused on the goal."#
         args: serde_json::Value,
     ) -> Result<Option<AgentResult>> {
         tracing::info!(tool = %name, "Executing tool call");
+
+        // 身份链门禁：不可见工具直接拒绝（看不见就选不中），不进入策略/审批/执行。
+        if let Some(reason) = self.role_denial_reason(&name).await? {
+            self.push_role_denied_observation(session, &name, args, &reason);
+            return Ok(None); // Continue loop; agent must adapt
+        }
 
         // Emit TOOL_CALL_PROPOSED
         if let Some(emitter) = &self.event_emitter {
@@ -812,6 +894,16 @@ impl Controller for ReActController {
                 user_id: _,
             } => {
                 self.validate_fast_action_security(&args).await?;
+
+                // 身份链门禁：快路径同样执行角色过滤（fail-closed）。
+                if let Some(reason) = self.role_denial_reason(&tool_name).await? {
+                    return Ok(AgentResult::Error {
+                        message: format!(
+                            "Tool '{tool_name}' is not available to your role ({reason})."
+                        ),
+                        code: "TOOL_NOT_FOUND".to_string(),
+                    });
+                }
 
                 // Fast path: direct tool execution
                 tracing::info!(tool = %tool_name, "Fast path execution");

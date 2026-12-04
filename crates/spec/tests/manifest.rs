@@ -23,6 +23,10 @@ fn model(id: &str, unit: &str) -> ModelDecl {
             output: 2.0,
             unit: unit.into(),
         }),
+        version: None,
+        snapshot: None,
+        parameters: None,
+        effective_from: None,
     }
 }
 
@@ -151,6 +155,10 @@ fn price_unit_must_be_usd_per_mtok() {
             output: 2.0,
             unit: "usd_per_mtok".into(),
         }),
+        version: None,
+        snapshot: None,
+        parameters: None,
+        effective_from: None,
     });
     assert_error(&negative, "price.input");
 }
@@ -292,6 +300,10 @@ fn models_are_exclusive_to_model_providers() {
         id: "gpt 4o".into(),
         context: None,
         price: None,
+        version: None,
+        snapshot: None,
+        parameters: None,
+        effective_from: None,
     });
     assert_error(&bad_id, "models[0].id");
 }

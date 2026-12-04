@@ -77,6 +77,10 @@ pub struct Manifest {
 }
 
 /// One model offered by a `model_provider`.
+///
+/// `version` / `snapshot` / `parameters` / `effective_from` are optional so
+/// manifests written before the model-inventory MVP keep parsing. Anything
+/// absent is reported as `"unknown"` by the inventory export — never guessed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelDecl {
@@ -85,6 +89,18 @@ pub struct ModelDecl {
     pub context: Option<String>,
     /// Cost declaration; absent means "price not published".
     pub price: Option<PriceDecl>,
+    /// Model version (e.g. `2026-01-15`). Absent means unknown.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Deployment snapshot / checkpoint id. Absent means unknown.
+    #[serde(default)]
+    pub snapshot: Option<String>,
+    /// Parameter scale or inference profile (e.g. `70B`). Absent means unknown.
+    #[serde(default)]
+    pub parameters: Option<String>,
+    /// Effective date `YYYY-MM-DD`. Absent means unknown.
+    #[serde(default)]
+    pub effective_from: Option<String>,
 }
 
 /// Price in USD per one million tokens.
@@ -271,6 +287,17 @@ fn check_models(m: &Manifest, kind_ok: bool, errs: &mut Vec<String>) {
             }
         }
 
+        check_model_meta(&model.version, &format!("models[{i}].version"), errs);
+        check_model_meta(&model.snapshot, &format!("models[{i}].snapshot"), errs);
+        check_model_meta(&model.parameters, &format!("models[{i}].parameters"), errs);
+        if let Some(date) = &model.effective_from {
+            if !is_effective_date(date) {
+                errs.push(format!(
+                    "models[{i}].effective_from: {date:?} must be YYYY-MM-DD"
+                ));
+            }
+        }
+
         let Some(price) = &model.price else {
             continue;
         };
@@ -345,6 +372,37 @@ fn is_capability(capability: &str) -> bool {
 
 fn is_model_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Optional model metadata: absent is fine (inventory reports `unknown`),
+/// present must be a non-empty token without surrounding whitespace.
+fn check_model_meta(value: &Option<String>, field: &str, errs: &mut Vec<String>) {
+    if let Some(v) = value {
+        if v.is_empty() || v.len() > 128 || v.trim() != v {
+            errs.push(format!(
+                "{field}: must be a non-empty string without surrounding whitespace"
+            ));
+        }
+    }
+}
+
+/// Effective date `YYYY-MM-DD` with a basic month/day range check.
+fn is_effective_date(value: &str) -> bool {
+    let b = value.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    for (i, c) in b.iter().enumerate() {
+        if i == 4 || i == 7 {
+            continue;
+        }
+        if !c.is_ascii_digit() {
+            return false;
+        }
+    }
+    let month: u32 = value[5..7].parse().unwrap_or(0);
+    let day: u32 = value[8..10].parse().unwrap_or(0);
+    (1..=12).contains(&month) && (1..=31).contains(&day)
 }
 
 fn is_conformance_path(path: &str) -> bool {

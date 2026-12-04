@@ -23,6 +23,18 @@ pub struct ModelDefinition {
     pub cost_out: Option<f64>,
     pub capabilities: Vec<String>,
     pub max_tokens: Option<u32>,
+    /// Model version (e.g. `2026-01-15`). Absent means unknown.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Deployment snapshot / checkpoint id. Absent means unknown.
+    #[serde(default)]
+    pub snapshot: Option<String>,
+    /// Parameter scale or inference profile (e.g. `70B`). Absent means unknown.
+    #[serde(default)]
+    pub parameters: Option<String>,
+    /// Effective date `YYYY-MM-DD`. Absent means unknown.
+    #[serde(default)]
+    pub effective_from: Option<String>,
 }
 
 impl ProviderConfig {

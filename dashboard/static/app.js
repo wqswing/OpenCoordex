@@ -752,7 +752,7 @@ async function loadAuditLogs() {
 
         const tbody = document.getElementById('audit-body');
         if (entries.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No audit entries found</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No audit entries found</td></tr>';
             return;
         }
 
@@ -763,6 +763,7 @@ async function loadAuditLogs() {
                 <td>${e.action}</td>
                 <td>${e.resource}</td>
                 <td><span class="outcome-${e.outcome?.toLowerCase()}">${e.outcome}</span></td>
+                <td>${renderAiLabelBadge(e.metadata)}</td>
             </tr>
         `).join('');
     } catch (err) {
@@ -1257,6 +1258,25 @@ window.resolveAnomaly = async (id, action) => {
         console.error('Failed to take action on anomaly', err);
     }
 };
+
+// =========================================
+// AI内容标识徽标（合成内容双标识 MVP：审计表 AI标识列渲染）
+// =========================================
+function renderAiLabelBadge(metadata) {
+    const label = metadata?.ai_label || metadata?.label;
+    if (!label) {
+        if (metadata && (metadata.trace_id || metadata.content_hash)) {
+            const short = String(metadata.trace_id || '').slice(0, 8);
+            return `<span class="ai-label-badge" title="隐式元数据已留存（无原文）">隐式标识${short ? ` · trace ${escapeHtml(short)}…` : ''}</span>`;
+        }
+        return '<span class="ai-label-none">—</span>';
+    }
+    const short = String(label.trace_id || '').slice(0, 8);
+    const model = escapeHtml(String(label.model || 'unknown'));
+    const text = `AI生成 · ${escapeHtml(String(label.generator || 'OpenCoordex'))} · ${model} · trace ${escapeHtml(short)}…`;
+    const title = `version=${escapeHtml(String(label.version || ''))} hash=${escapeHtml(String(label.content_hash || '').slice(0, 16))}…`;
+    return `<span class="ai-label-badge" title="${title}">${text}</span>`;
+}
 
 // =========================================
 // Initial Load

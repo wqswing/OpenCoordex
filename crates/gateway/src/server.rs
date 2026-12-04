@@ -587,6 +587,10 @@ pub struct ChatResponse {
     pub result: Option<AgentResult>,
     /// Whether the response was from cache.
     pub cached: bool,
+    /// 合成内容显式标识（机器可读 AI 生成标记，CN/EU 标记义务）。
+    /// `None` = 未标识（历史/非合成路径）；序列化时省略。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai_label: Option<crate::labels::AiContentLabel>,
 }
 
 /// Intent-only request.
@@ -1319,6 +1323,11 @@ async fn chat_handler(
                     Json(ApiEnvelope::success(
                         trace_id.clone(),
                         ChatResponse {
+                            ai_label: Some(crate::labels::generate_label(
+                                &cached_response,
+                                &trace_id,
+                                "unknown",
+                            )),
                             trace_id,
                             intent: UserIntent::FastAction {
                                 tool_name: "cache".to_string(),
@@ -1442,6 +1451,7 @@ async fn chat_handler(
             Json(ApiEnvelope::success(
                 trace_id.clone(),
                 ChatResponse {
+                    ai_label: crate::labels::label_for_result_text(&result, &trace_id, "unknown"),
                     trace_id,
                     intent,
                     result,

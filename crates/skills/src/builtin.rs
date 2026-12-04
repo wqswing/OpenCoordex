@@ -197,12 +197,32 @@ impl Tool for CalculatorTool {
 /// Tool for listing all available tools.
 pub struct ListToolsTool {
     registry: Arc<dyn multi_agent_core::traits::ToolRegistry>,
+    /// 可选的访问策略表 + 调用者身份：配置后仅返回调用者可见的工具
+    /// （LLM 的工具发现视图同样按角色裁剪，看不见就选不中）。
+    /// 未配置时走原有无过滤路径（向后兼容）。
+    access: Option<(
+        crate::access::PolicyTable,
+        Option<multi_agent_governance::rbac::UserContext>,
+    )>,
 }
 
 impl ListToolsTool {
     /// Create a new list tools tool.
     pub fn new(registry: Arc<dyn multi_agent_core::traits::ToolRegistry>) -> Self {
-        Self { registry }
+        Self {
+            registry,
+            access: None,
+        }
+    }
+
+    /// 按调用者角色裁剪工具发现视图后返回自身。
+    pub fn with_access_control(
+        mut self,
+        policies: crate::access::PolicyTable,
+        caller: Option<multi_agent_governance::rbac::UserContext>,
+    ) -> Self {
+        self.access = Some((policies, caller));
+        self
     }
 }
 
@@ -225,6 +245,23 @@ impl Tool for ListToolsTool {
 
     async fn execute(&self, _args: Value) -> Result<ToolOutput> {
         let tools = self.registry.list().await?;
+        let tools = match &self.access {
+            None => tools,
+            Some((policies, caller)) => {
+                let mut visible = Vec::with_capacity(tools.len());
+                for def in tools {
+                    let risk = self.registry.get_risk_level(&def.name).await;
+                    let policy = policies
+                        .get(&def.name)
+                        .map(|p| p.value().clone())
+                        .unwrap_or_default();
+                    if crate::access::check_visibility(&policy, risk, caller.as_ref()).is_ok() {
+                        visible.push(def);
+                    }
+                }
+                visible
+            }
+        };
 
         let mut output = String::from("Available tools:\n\n");
         for tool in &tools {
