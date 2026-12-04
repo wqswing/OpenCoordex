@@ -59,7 +59,7 @@ They are listed here instead of being discovered by a reviewer:
 | Jacobian-Lens cognitive auditing | Exercised only by a unit test | `crates/model_gateway/src/jlens.rs:105` |
 | Semantic cache | Key includes `session_id`, so it never hits across sessions | `crates/gateway/src/semantic_cache.rs:117` |
 | Cognitive metrics API | Returns constants (98 / 92 / 85 / 60) | `crates/admin/src/lib.rs:989` |
-| Evaluation harness | Layered (`assert`/`judge`/`drive`/`suite`/`journal`/`progress`): bounded concurrency, per-case deadlines, journal resume, labelled self-judging | [`crates/harness/README.md`](crates/harness/README.md), audit: [`docs/reviews/harness-audit.md`](docs/reviews/harness-audit.md) |
+| Evaluation harness | Layered (`assert`/`judge`/`drive`/`suite`/`journal`/`progress`): bounded concurrency, per-case deadlines, journal resume, labelled self-judging; in-process scheduler with `Fifo`/`Priority`/`Delayed` queues, `submit`→`snapshot` polling, case-granularity pause/cancel (`crates/harness/src/scheduler.rs`) | [`crates/harness/README.md`](crates/harness/README.md), audit: [`docs/reviews/harness-audit.md`](docs/reviews/harness-audit.md) |
 | Auth on `/v1/chat`, `/v1/intent`, `/v1/webhook` | Registered without a `route_layer` | `crates/gateway/src/server.rs:312-314` |
 
 The full audit of the evaluation harness — method, reproduction commands and a
@@ -71,7 +71,9 @@ governance product that hides its own gaps is telling you something.
 - **Live mode speaks HTTP/1.1 only.** No TLS, no redirects, no keep-alive; an
   `https://` endpoint is refused rather than downgraded. Terminate TLS in a
   sidecar. Request timeout is fixed at 60 s.
-- **No scheduler, queue, or multi-tenancy.** One process, one run at a time.
+- **单进程内多 run 并发 + 三种队列（`Fifo`/`Priority`/`Delayed`），仍无多租户、仍无跨进程恢复。**（旧同步路由保留；async 结果保存在进程内存。）
+- **暂停/取消是 case 粒度。**在飞的 case 会跑完，不会被杀；`resume` 从下一个未完成 case 继续。还没启动的 run 可以直接 cancel（变 `Cancelled`）或 pause（变 `Paused`，不会静默启动）。
+- **async 结果保存在进程内存。**大 suite 注意内存占用；进程退出结果即丢失，剩下的只有 journal 按 case 落盘。（`crates/harness/src/journal.rs:15-34`）
 - **Resume refuses `loop` workflows**, because iterations are not individually
   identifiable in the journal. A node that was mid-flight is re-executed
   (at-least-once, never "probably done").

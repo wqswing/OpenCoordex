@@ -19,6 +19,7 @@ use axum::{
 };
 use multi_agent_governance::{AuditFilter, AuditStore, RbacConnector};
 use multi_agent_governance::{PrivacyController, SecretsManager};
+use multi_agent_harness::scheduler::{QueueKind, Scheduler};
 use multi_agent_harness::schema::{OutputAssertion, Suite, TestCase};
 use multi_agent_harness::HarnessRunner;
 use rust_embed::RustEmbed;
@@ -44,6 +45,46 @@ pub mod doctor;
 // =========================================
 // State & Data Structures
 // =========================================
+
+/// One scheduler per queue discipline. A single struct (not three fields) so
+/// every `AdminState` construction site changes in exactly one line.
+pub struct HarnessSchedulers {
+    /// First submitted, first started.
+    pub fifo: Scheduler,
+    /// Highest priority first; equal priority keeps submission order.
+    pub priority: Scheduler,
+    /// Earliest `run_at` first; a run never starts before its time.
+    pub delayed: Scheduler,
+}
+
+impl HarnessSchedulers {
+    /// Synchronous constructor: `Scheduler::new` spawns nothing, so this is
+    /// safe in any context, including Tauri's sync setup.
+    pub fn new() -> Self {
+        Self {
+            fifo: Scheduler::new(QueueKind::Fifo, 2),
+            priority: Scheduler::new(QueueKind::Priority, 2),
+            delayed: Scheduler::new(QueueKind::Delayed, 2),
+        }
+    }
+
+    /// `None` for an unknown queue name — the caller turns that into 400,
+    /// never into a silent fallback to another discipline.
+    pub fn select(&self, queue: &str) -> Option<&Scheduler> {
+        match queue {
+            "fifo" => Some(&self.fifo),
+            "priority" => Some(&self.priority),
+            "delayed" => Some(&self.delayed),
+            _ => None,
+        }
+    }
+}
+
+impl Default for HarnessSchedulers {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// Admin API state.
 pub struct AdminState {
@@ -72,6 +113,9 @@ pub struct AdminState {
     pub llm_client: Option<Arc<dyn LlmClient>>,
     /// Tool Registry for harness diagnostics.
     pub tool_registry: Option<Arc<dyn ToolRegistry>>,
+    /// Async harness runs, one scheduler per queue discipline. The old
+    /// synchronous `/harness/run` path does not use it.
+    pub schedulers: Arc<HarnessSchedulers>,
 }
 
 /// LLM Provider entry.
@@ -1185,6 +1229,11 @@ pub fn admin_api_router(state: Arc<AdminState>) -> Router {
         .route("/secrets/rotate", post(rotate_secrets_handler))
         .route("/harness/suites", get(list_harness_suites))
         .route("/harness/run", post(run_harness_suite))
+        .route("/harness/runs", post(submit_harness_run))
+        .route("/harness/runs/:id", get(get_harness_run))
+        .route("/harness/runs/:id/pause", post(pause_harness_run))
+        .route("/harness/runs/:id/resume", post(resume_harness_run))
+        .route("/harness/runs/:id/cancel", post(cancel_harness_run))
         .route("/cognitive/metrics", get(get_cognitive_metrics))
         .route("/cognitive/anomalies", get(get_cognitive_anomalies))
         .route("/cognitive/anomalies/:id/action", post(take_anomaly_action))
@@ -1418,4 +1467,243 @@ async fn run_harness_suite(
         .await;
 
     Json(result).into_response()
+}
+
+// =========================================
+// Async harness runs (scheduler-backed)
+// =========================================
+// The old synchronous POST /harness/run above is untouched. These endpoints
+// queue a suite and return immediately: 202 with a run id, then poll GET.
+// Pause/resume/cancel act at case boundaries; in-flight cases always finish.
+
+/// POST /harness/runs request body. Every field except `suite_id` has a
+/// default; an empty object except `suite_id` is a valid FIFO submission.
+#[derive(Debug, Deserialize)]
+struct SubmitHarnessRunRequest {
+    suite_id: String,
+    /// "fifo" | "priority" | "delayed". Default "fifo".
+    #[serde(default = "default_queue")]
+    queue: String,
+    /// Only meaningful on the "priority" queue. Default 0.
+    #[serde(default)]
+    priority: u32,
+    /// Only meaningful on the "delayed" queue: seconds from now. Default 0.
+    #[serde(default)]
+    delay_secs: Option<u64>,
+    /// Cases running at once within this run. Default 1.
+    #[serde(default = "default_concurrency")]
+    concurrency: usize,
+    /// Per-case deadline in seconds. Default 300 (SuiteRunConfig::default()).
+    #[serde(default)]
+    case_timeout_secs: Option<u64>,
+}
+
+fn default_queue() -> String {
+    "fifo".to_string()
+}
+
+fn default_concurrency() -> usize {
+    1
+}
+
+fn submit_error(status: StatusCode, message: impl Into<String>) -> Response {
+    (status, message.into()).into_response()
+}
+
+async fn submit_harness_run(
+    State(state): State<Arc<AdminState>>,
+    Json(req): Json<SubmitHarnessRunRequest>,
+) -> Response {
+    let suites = get_default_suites();
+    let suite = match suites.into_iter().find(|s| s.id == req.suite_id) {
+        Some(s) => s,
+        None => return StatusCode::NOT_FOUND.into_response(),
+    };
+
+    let scheduler = match state.schedulers.select(&req.queue) {
+        Some(s) => s,
+        None => {
+            return submit_error(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "unknown queue {:?}, expected fifo|priority|delayed",
+                    req.queue
+                ),
+            )
+        }
+    };
+
+    let llm = match &state.llm_client {
+        Some(client) => client.clone(),
+        None => {
+            return submit_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "LLM client not configured in admin plane",
+            )
+        }
+    };
+
+    let tools = match &state.tool_registry {
+        Some(reg) => reg.clone(),
+        None => {
+            return submit_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Tool registry not configured in admin plane",
+            )
+        }
+    };
+
+    let mut config = multi_agent_harness::SuiteRunConfig {
+        concurrency: req.concurrency.max(1),
+        ..Default::default()
+    };
+    if let Some(t) = req.case_timeout_secs {
+        config.case_timeout_secs = t;
+    }
+    // No journal override: the scheduler defaults async runs to a temp dir,
+    // because the HTTP client has usually disconnected by the time the run
+    // finishes and without a journal there would be no evidence.
+
+    // Same rule as the sync path: the judge is the same client, labelled.
+    let judge = llm.clone();
+    let judge_is_generator = Arc::ptr_eq(&llm, &judge);
+    let ctx = multi_agent_harness::suite::SuiteContext {
+        llm_client: llm.clone(),
+        tool_registry: tools.clone(),
+        security: Some(Arc::new(multi_agent_governance::PiiScanner::new())),
+        judge_llm: Some(judge),
+        judge_is_generator,
+        control: None, // The scheduler installs a per-run control on submit.
+    };
+
+    let run_at = req
+        .delay_secs
+        .map(|d| std::time::Instant::now() + std::time::Duration::from_secs(d));
+
+    let submit_req = multi_agent_harness::scheduler::SubmitRequest {
+        suite: suite.clone(),
+        ctx,
+        config: config.clone(),
+        priority: req.priority,
+        run_at,
+        progress: Some(multi_agent_harness::progress::tracing_callback()),
+    };
+
+    let run_id = scheduler.submit(submit_req).await;
+
+    let _ = state
+        .audit_store
+        .log(multi_agent_governance::AuditEntry {
+            id: uuid::Uuid::new_v4().to_string(),
+            timestamp: chrono::Utc::now().to_rfc3339(),
+            user_id: "admin".to_string(),
+            action: "RUN_BENCHMARK_HARNESS".to_string(),
+            resource: format!("suite:{}", suite.id),
+            outcome: multi_agent_governance::AuditOutcome::Success,
+            metadata: Some(serde_json::json!({
+                "run_id": run_id,
+                "state": "queued",
+                "queue": req.queue,
+                "priority": req.priority,
+                "total_cases": suite.cases.len(),
+                "concurrency": config.concurrency,
+                "case_timeout_secs": config.case_timeout_secs,
+            })),
+            previous_hash: None,
+            hash: None,
+        })
+        .await;
+
+    (
+        StatusCode::ACCEPTED,
+        Json(serde_json::json!({ "run_id": run_id, "state": "Queued" })),
+    )
+        .into_response()
+}
+
+async fn get_harness_run(State(state): State<Arc<AdminState>>, Path(id): Path<String>) -> Response {
+    // A run lives on exactly one scheduler; try each in turn. When finished,
+    // include the verdict summary so a client learns the outcome from one
+    // poll instead of digging through the journal.
+    for scheduler in [
+        &state.schedulers.fifo,
+        &state.schedulers.priority,
+        &state.schedulers.delayed,
+    ] {
+        if let Some(snapshot) = scheduler.snapshot(&id) {
+            let mut body = serde_json::json!({
+                "run_id": snapshot.id,
+                "state": snapshot.state,
+                "done": snapshot.done,
+                "total": snapshot.total,
+            });
+            if let Some(report) = scheduler.result(&id) {
+                body["report"] = serde_json::json!({
+                    "passed": report.passed_cases,
+                    "failed": report.failed_cases,
+                    "skipped": report.skipped_cases,
+                    "cancelled": report.cancelled,
+                    "total_tokens": report.total_tokens,
+                });
+            }
+            return Json(body).into_response();
+        }
+    }
+    StatusCode::NOT_FOUND.into_response()
+}
+
+async fn control_harness_run(
+    state: &Arc<AdminState>,
+    id: &str,
+    action: fn(&multi_agent_harness::scheduler::Scheduler, &str) -> bool,
+) -> Response {
+    for scheduler in [
+        &state.schedulers.fifo,
+        &state.schedulers.priority,
+        &state.schedulers.delayed,
+    ] {
+        if action(scheduler, id) {
+            return match scheduler.snapshot(id) {
+                Some(snapshot) => Json(snapshot).into_response(),
+                None => Json(serde_json::json!({ "run_id": id })).into_response(),
+            };
+        }
+    }
+    StatusCode::NOT_FOUND.into_response()
+}
+
+async fn pause_harness_run(
+    State(state): State<Arc<AdminState>>,
+    Path(id): Path<String>,
+) -> Response {
+    control_harness_run(
+        &state,
+        &id,
+        multi_agent_harness::scheduler::Scheduler::pause,
+    )
+    .await
+}
+
+async fn resume_harness_run(
+    State(state): State<Arc<AdminState>>,
+    Path(id): Path<String>,
+) -> Response {
+    control_harness_run(
+        &state,
+        &id,
+        multi_agent_harness::scheduler::Scheduler::resume,
+    )
+    .await
+}
+
+async fn cancel_harness_run(
+    State(state): State<Arc<AdminState>>,
+    Path(id): Path<String>,
+) -> Response {
+    control_harness_run(
+        &state,
+        &id,
+        multi_agent_harness::scheduler::Scheduler::cancel,
+    )
+    .await
 }

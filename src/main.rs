@@ -579,6 +579,7 @@ async fn main() -> anyhow::Result<()> {
         network_policy: network_policy.clone(),
         llm_client: Some(tiered_client.clone() as Arc<dyn LlmClient>),
         tool_registry: Some(tools.clone() as Arc<dyn ToolRegistry>),
+        schedulers: Arc::new(multi_agent_admin::HarnessSchedulers::new()),
     });
 
     // Initialize Research Orchestrator (M10.1, M10.5)

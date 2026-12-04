@@ -12,8 +12,9 @@ suite.rs     orchestration: bounded concurrency, resume-skip, aggregation
 drive.rs     one case executed (the ONLY module touching the runtime)
 assert.rs    deterministic verdicts: bytes, no model, no network, no clock
 judge.rs     model verdicts: opinions, labelled (score kept, self-judge flagged)
-journal.rs   cases.jsonl append + resume (crash recovery, no scheduler)
+journal.rs   cases.jsonl append + resume (crash recovery)
 progress.rs  start/finish/skip events (default: silence)
+scheduler.rs run queue + snapshot/pause/resume/cancel（见下节）
 schema.rs    pure data: Suite, TestCase, results, SuiteRunConfig
 ```
 
@@ -40,8 +41,8 @@ never decides a verdict.
 
 ## Not here
 
-- No scheduler, queue, or background jobs. Runs are synchronous values;
-  cancelling means dropping the future.
+- 单进程内多 run 由 scheduler 排队执行（三种队列，见下节）。仍无多租户隔离，仍无跨进程恢复：进程退出后内存中的
+  run 记录即丢失，剩下的只有 journal 落盘的按 case 结果（`journal.rs:15-34`）。
 - No dashboard. Progress is a callback (`progress::tracing_callback()` for
   server logs); the report is the JSON return value.
 - Durability is the journal, not a supervisor: one JSON line per finished
@@ -72,3 +73,37 @@ let runner = HarnessRunner::new(llm, tools, judge).with_config(config);
 Kill the process at case 400 of 500 and re-run: the first 400 are skipped,
 the suite continues at 401. The journal is append-only; two writers to one
 directory is not supported.
+
+## Scheduler
+
+`Scheduler::new(kind, max_runs)` 是同步构造；`submit(SubmitRequest)` 是
+async，返回 `run_id`，之后用 `snapshot()` 轮询进度。三种队列语义：
+`QueueKind::{Fifo, Priority, Delayed}`。run 状态机：
+`RunState::{Queued, Running, Paused, Done, Failed(String), Cancelled}`，
+用 `snapshot` / `pause` / `resume` / `cancel` 驱动。跑完后 `result()`
+取完整 `SuiteResult`。
+
+`Scheduler::new(kind, max_runs)` 是同步构造；`submit(SubmitRequest)` 是
+async，返回 `run_id`，之后用 `snapshot()` 轮询进度。三种队列语义：
+`QueueKind::{Fifo, Priority, Delayed}`。run 状态机：
+`RunState::{Queued, Running, Paused, Done, Failed(String), Cancelled}`，
+用 `snapshot` / `pause` / `resume` / `cancel` 驱动。
+
+- **case 边界语义**：`pause` / `cancel` 只在 case 边界生效，在飞的 case
+  会跑完，不会被杀。`resume` 从下一个未完成 case 继续。case 级暂停原语见
+  `control.rs`（`RunControl::pause/resume/cancel/wait_if_paused`），suite
+  播每个 case 前查它，scheduler 每个 run 配一个独立的。
+- **还没启动也能停**：`cancel` 一个还在排队的 run 会把它移出队列并直接标
+  `Cancelled`；`pause` 一个排队的 run 显示 `Paused`（不会静默启动），
+  `resume` 把它放回 `Queued`。dispatcher 的等待能被这三个动作唤醒，不会
+  睡过头。
+- **HTTP 入口**：admin 平面 `POST /api/harness/runs`（202 + `run_id`）、
+  `GET /api/harness/runs/:id`（snapshot；跑完附 verdict 摘要 `report`）、
+  `POST .../pause|resume|cancel`。三个队列各一个 scheduler
+ （`HarnessSchedulers`，每种最多 2 个并发 run），未知 `queue` 名直接 400，
+  旧同步路由原样保留。
+- **默认 journal**：async 提交默认 journal 落 temp 目录，crash 后可按
+  case resume；目录语义与同步路径一致（`journal.rs:15-34`，
+  `suite.rs:45-58`）。
+- **内存边界**：async 结果保存在进程内记录里，大 suite 注意内存占用；
+  进程退出即丢失，无跨进程恢复。

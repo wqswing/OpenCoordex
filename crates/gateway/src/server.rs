@@ -2162,6 +2162,7 @@ mod tests {
                 )),
                 llm_client: None,
                 tool_registry: None,
+                schedulers: Arc::new(multi_agent_admin::HarnessSchedulers::new()),
             })),
             plugin_manager: None,
             app_config: multi_agent_core::config::AppConfig::default(),
