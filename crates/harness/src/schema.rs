@@ -51,6 +51,44 @@ pub enum OutputAssertion {
     },
 }
 
+/// How a suite run behaves. Everything has a default, so `run_suite` keeps
+/// working exactly as before: serial, 5-minute per-case timeout, no journal.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SuiteRunConfig {
+    /// How many cases may run at once. `1` (the default) is the old serial
+    /// behaviour, byte for byte.
+    #[serde(default = "default_concurrency")]
+    pub concurrency: usize,
+    /// Per-case deadline in seconds. Exceeding it records `Timeout`; it does
+    /// not hang the suite. `0` means no deadline (the old behaviour — do not
+    /// use it for suites that touch the network).
+    #[serde(default = "default_case_timeout")]
+    pub case_timeout_secs: u64,
+    /// When set, each finished case is appended to `<dir>/cases.jsonl`, and
+    /// cases already present are skipped instead of re-run. Crash recovery
+    /// without a second execution model.
+    #[serde(default)]
+    pub journal_dir: Option<std::path::PathBuf>,
+}
+
+fn default_concurrency() -> usize {
+    1
+}
+
+fn default_case_timeout() -> u64 {
+    300
+}
+
+impl Default for SuiteRunConfig {
+    fn default() -> Self {
+        Self {
+            concurrency: 1,
+            case_timeout_secs: 300,
+            journal_dir: None,
+        }
+    }
+}
+
 /// A suite of related test cases.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Suite {
@@ -72,6 +110,21 @@ pub struct TestCaseResult {
     pub tokens_used: u64,
     pub history: Vec<multi_agent_core::types::HistoryEntry>,
     pub failure_reason: Option<String>,
+    /// Numeric score when the verdict came from an LLM judge. `None` for
+    /// deterministic assertions, which are pass/fail by construction. (The
+    /// judge prompt always asked for a score; it used to be parsed and then
+    /// thrown away. It is now kept.)
+    #[serde(default)]
+    pub score: Option<u8>,
+    /// `true` when any mock stood in for a real component on this case, so a
+    /// reported token count is not mistaken for a measured one.
+    #[serde(default)]
+    pub mocked: bool,
+    /// `Some(true)` when the judge was the same client that generated the
+    /// answer (self-judging). `None` for deterministic assertions, which have
+    /// no judge. `Some(false)` means an independent judge was used.
+    #[serde(default)]
+    pub self_judged: Option<bool>,
 }
 
 /// Status of the test case execution.
@@ -94,4 +147,8 @@ pub struct SuiteResult {
     pub avg_latency_ms: u64,
     pub total_tokens: u64,
     pub results: Vec<TestCaseResult>,
+    /// Cases skipped because the journal already held a finished record for
+    /// them. Skipped is neither passed nor failed — it means "already known".
+    #[serde(default)]
+    pub skipped_cases: usize,
 }

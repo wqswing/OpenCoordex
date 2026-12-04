@@ -59,7 +59,7 @@ They are listed here instead of being discovered by a reviewer:
 | Jacobian-Lens cognitive auditing | Exercised only by a unit test | `crates/model_gateway/src/jlens.rs:105` |
 | Semantic cache | Key includes `session_id`, so it never hits across sessions | `crates/gateway/src/semantic_cache.rs:117` |
 | Cognitive metrics API | Returns constants (98 / 92 / 85 / 60) | `crates/admin/src/lib.rs:989` |
-| Benchmarking harness | Three hardcoded cases, serial, no persistence, no cancel | [`docs/reviews/harness-audit.md`](docs/reviews/harness-audit.md) |
+| Evaluation harness | Layered (`assert`/`judge`/`drive`/`suite`/`journal`/`progress`): bounded concurrency, per-case deadlines, journal resume, labelled self-judging | [`crates/harness/README.md`](crates/harness/README.md), audit: [`docs/reviews/harness-audit.md`](docs/reviews/harness-audit.md) |
 | Auth on `/v1/chat`, `/v1/intent`, `/v1/webhook` | Registered without a `route_layer` | `crates/gateway/src/server.rs:312-314` |
 
 The full audit of the evaluation harness — method, reproduction commands and a
