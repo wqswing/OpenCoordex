@@ -15,7 +15,7 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="${1:-$ROOT/crates/spec/target/debug/ocx-spec}"
+BIN="${1:-$ROOT/target/debug/ocx-spec}"
 WF="$ROOT/docs/spec/examples/vendor-onboarding.yaml"
 OUT="$(mktemp -d)"
 PASS=0
