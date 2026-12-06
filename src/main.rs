@@ -18,6 +18,8 @@ use multi_agent_store::{
 };
 use secrecy::ExposeSecret;
 
+mod genai_otel;
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Initialize tracing
@@ -37,6 +39,12 @@ async fn main() -> anyhow::Result<()> {
     )?;
 
     tracing::info!("Starting OpenCoordex v{}", env!("CARGO_PKG_VERSION"));
+
+    // OTel GenAI live-export pipeline (semconv pinned in `genai_otel`): rides
+    // the OTLP exporter configured above. Without a reachable collector spans
+    // stay local and refused emits are counted + logged, never silent.
+    let _genai_telemetry = genai_otel::GenAiTelemetry::from_env();
+    _genai_telemetry.report_status();
 
     // =========================================================================
     // Initialize L3: Artifact Store

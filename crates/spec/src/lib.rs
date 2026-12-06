@@ -27,6 +27,7 @@ pub mod exec;
 pub mod expr;
 pub mod journal;
 pub mod manifest;
+pub mod model_inventory;
 pub mod otel;
 pub mod pricing;
 pub mod provider;

@@ -296,7 +296,7 @@ async fn pause_freezes_progress_and_resume_finishes() {
 
 #[tokio::test]
 async fn sealed_report_is_stored_and_verifies() {
-    use multi_agent_harness::sealed::{export_json, verify_report};
+    use multi_agent_harness::sealed::{export_json, verify_report, verify_report_with_key};
     let sched = Scheduler::new(QueueKind::Fifo, 1);
     let log = Arc::new(Mutex::new(Vec::new()));
     let calls = Arc::new(AtomicUsize::new(0));
@@ -320,6 +320,11 @@ async fn sealed_report_is_stored_and_verifies() {
     assert_eq!(sealed.cases.len(), 2);
     assert!(sealed.cases.iter().all(|c| !c.skipped && c.passed));
     assert_eq!(verify_report(&sealed), Ok(()));
+    // Trust root: the scheduler publishes its public key out of band; the
+    // report must claim it and verify against it.
+    let trusted = sched.sealing_pubkey();
+    assert_eq!(sealed.signer.as_deref(), Some(trusted.as_str()));
+    assert_eq!(verify_report_with_key(&sealed, &trusted), Ok(()));
     // The exportable artefact carries digests, never the prompt text.
     let exported = export_json(&sealed);
     assert!(!exported.contains("say done"));

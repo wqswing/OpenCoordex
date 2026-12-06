@@ -13,6 +13,35 @@
 //! the provenance is recorded in `note`. A tool that quietly pretended
 //! imported traces were witnessed runs would destroy its own credibility on the
 //! first audit.
+//!
+//! ## Pinned semantic-convention version
+//!
+//! Attribute names follow **`open-telemetry/semantic-conventions-genai`
+//! v0.1.0** (released 2026-11-21; see [`GENAI_SEMCONV_VERSION`]). That is the
+//! first standalone GenAI release after the GenAI conventions moved out of the
+//! core `semantic-conventions` repository (v1.42.0, 2026-06-12); it depends on
+//! core `semantic-conventions` v1.45.0.
+//!
+//! Why pin this exact version:
+//!
+//! 1. It is the first tag cut from the new standalone GenAI repository, so it
+//!    is the earliest stable reference point after the move — anything older
+//!    is a pre-move core-repo snapshot with deprecated names.
+//! 2. Every GenAI-owned attribute in it is still `Development` (zero `Stable`;
+//!    the stabilization wave in upstream issue #511 is open), which means
+//!    names can still change. A pin plus the dual-read transform below makes
+//!    the next upstream rename a mechanical update instead of a silent
+//!    "same name, new meaning" corruption of sealed evidence.
+//! 3. It already contains the renames that obsolete our old keys
+//!    (`gen_ai.system` → [`attr::PROVIDER_NAME`]), so aligning now removes a
+//!    known-wrong name instead of propagating it.
+//!
+//! Scope note: only the **inference** span layer is mapped here
+//! (`gen_ai.operation.name = "chat"` plus request/response/usage attributes).
+//! Agent-invocation and tool-execution spans are deliberately **not** frozen to
+//! upstream names yet — they sit inside the open stabilization wave — and
+//! audit-specific fields continue to use the reserved `opencoordex.*`
+//! namespace (see `docs/otel-genai.md`).
 
 use std::collections::BTreeMap;
 
@@ -23,6 +52,48 @@ use crate::audit::{digest_json, Event, EVENT_SCHEMA, GENESIS};
 /// Basis string for imported events: they carry no price information, and
 /// guessing one would make the ledger lie.
 pub const EXTERNAL_BASIS: &str = "external";
+
+/// Pinned GenAI semantic-convention version that the attribute names in this
+/// module follow. Keep this in step with `docs/otel-genai.md`; any upgrade
+/// must update the doc, the [`attr`] keys, and the dual-read transform in
+/// [`import`] together.
+pub const GENAI_SEMCONV_VERSION: &str = "v0.1.0";
+/// Repository the pin above refers to.
+pub const GENAI_SEMCONV_REPO: &str = "open-telemetry/semantic-conventions-genai";
+/// Release date of the pinned version (upstream release page).
+pub const GENAI_SEMCONV_RELEASE_DATE: &str = "2026-11-21";
+/// Core `semantic-conventions` release the pinned GenAI version depends on.
+pub const GENAI_CORE_SEMCONV_DEP: &str = "v1.45.0";
+
+/// Canonical `semantic-conventions-genai` v0.1.0 attribute keys emitted on
+/// exported inference spans.
+pub mod attr {
+    /// Required on inference spans: the operation being performed.
+    pub const OPERATION_NAME: &str = "gen_ai.operation.name";
+    /// Required on inference spans: the GenAI provider. Replaces the pre-move
+    /// `gen_ai.system` key.
+    pub const PROVIDER_NAME: &str = "gen_ai.provider.name";
+    /// The model the request was made to.
+    pub const REQUEST_MODEL: &str = "gen_ai.request.model";
+    /// The model that generated the response (recommended; mirrors the
+    /// request model when the provider echoes it back).
+    pub const RESPONSE_MODEL: &str = "gen_ai.response.model";
+    /// Input tokens reported by the provider for the inference operation.
+    pub const USAGE_INPUT_TOKENS: &str = "gen_ai.usage.input_tokens";
+    /// Output tokens reported by the provider for the inference operation.
+    pub const USAGE_OUTPUT_TOKENS: &str = "gen_ai.usage.output_tokens";
+    /// Conversation/session identifier, when the instrumented call has one
+    /// readily available. Our `run_id` is that key.
+    pub const CONVERSATION_ID: &str = "gen_ai.conversation.id";
+    /// Pre-move legacy key for the provider. Still emitted as a deprecated
+    /// duplicate (and accepted on import) so existing dashboards and archived
+    /// trace files keep working through the transition.
+    pub const LEGACY_SYSTEM: &str = "gen_ai.system";
+}
+
+/// `gen_ai.operation.name` value used for audit-node inference spans: each
+/// audited node is a single model call, which is what `chat` covers.
+pub const OPERATION_CHAT: &str = "chat";
 
 #[derive(Debug)]
 pub struct Imported {
@@ -74,10 +145,14 @@ pub fn import(json_text: &str) -> Result<Imported, String> {
             // bytes that were imported rather than a paraphrase of them.
             inputs_digest: digest_json(&serde_json::to_value(&attrs).unwrap_or(Value::Null)),
             outputs_digest: digest_json(span),
-            model: attr_str(&attrs, "gen_ai.request.model"),
-            provider: attr_str(&attrs, "gen_ai.system"),
-            tokens_in: attr_u64(&attrs, "gen_ai.usage.input_tokens").unwrap_or(0),
-            tokens_out: attr_u64(&attrs, "gen_ai.usage.output_tokens").unwrap_or(0),
+            model: attr_str(&attrs, attr::REQUEST_MODEL)
+                .or_else(|| attr_str(&attrs, attr::RESPONSE_MODEL)),
+            // Canonical v0.1.0 `gen_ai.provider.name` first, pre-move
+            // `gen_ai.system` as fallback so archived traces keep importing.
+            provider: attr_str(&attrs, attr::PROVIDER_NAME)
+                .or_else(|| attr_str(&attrs, attr::LEGACY_SYSTEM)),
+            tokens_in: attr_u64(&attrs, attr::USAGE_INPUT_TOKENS).unwrap_or(0),
+            tokens_out: attr_u64(&attrs, attr::USAGE_OUTPUT_TOKENS).unwrap_or(0),
             cost_usd: attr_f64(&attrs, "opencoordex.cost_usd").unwrap_or(0.0),
             price_version: EXTERNAL_BASIS.to_string(),
             approver: attr_str(&attrs, "opencoordex.approver"),
@@ -118,18 +193,29 @@ pub fn export(events: &[Event]) -> Result<String, String> {
             json!({"key": "opencoordex.hash", "value": {"stringValue": e.hash}}),
             json!({"key": "opencoordex.workflow_id", "value": {"stringValue": e.workflow_id}}),
             json!({"key": "opencoordex.workflow_digest", "value": {"stringValue": e.workflow_digest}}),
+            // Required on v0.1.0 inference spans: every audited node is a
+            // single model call (`chat`).
+            json!({"key": attr::OPERATION_NAME, "value": {"stringValue": OPERATION_CHAT}}),
+            // Conversation key: the run is the session these calls belong to.
+            json!({"key": attr::CONVERSATION_ID, "value": {"stringValue": e.run_id}}),
         ];
         if let Some(m) = &e.model {
-            attrs.push(json!({"key": "gen_ai.request.model", "value": {"stringValue": m}}));
+            attrs.push(json!({"key": attr::REQUEST_MODEL, "value": {"stringValue": m}}));
+            // Recommended mirror: the provider echoed this model back.
+            attrs.push(json!({"key": attr::RESPONSE_MODEL, "value": {"stringValue": m}}));
         }
         if let Some(p) = &e.provider {
-            attrs.push(json!({"key": "gen_ai.system", "value": {"stringValue": p}}));
+            // Canonical v0.1.0 key ...
+            attrs.push(json!({"key": attr::PROVIDER_NAME, "value": {"stringValue": p}}));
+            // ... plus the pre-move key as a deprecated duplicate so existing
+            // dashboards and archived import files keep working.
+            attrs.push(json!({"key": attr::LEGACY_SYSTEM, "value": {"stringValue": p}}));
         }
         if e.tokens_in > 0 {
-            attrs.push(json!({"key": "gen_ai.usage.input_tokens", "value": {"intValue": e.tokens_in.to_string()}}));
+            attrs.push(json!({"key": attr::USAGE_INPUT_TOKENS, "value": {"intValue": e.tokens_in.to_string()}}));
         }
         if e.tokens_out > 0 {
-            attrs.push(json!({"key": "gen_ai.usage.output_tokens", "value": {"intValue": e.tokens_out.to_string()}}));
+            attrs.push(json!({"key": attr::USAGE_OUTPUT_TOKENS, "value": {"intValue": e.tokens_out.to_string()}}));
         }
         if let Some(d) = &e.decision {
             attrs.push(json!({"key": "opencoordex.decision", "value": {"stringValue": d}}));
@@ -139,7 +225,11 @@ pub fn export(events: &[Event]) -> Result<String, String> {
             "traceId": trace_id,
             "spanId": span_id,
             "name": format!("opencoordex.{}", e.node_id),
-            "kind": 1,
+            // CLIENT: inference spans SHOULD be CLIENT kind per v0.1.0. The
+            // span name keeps the `opencoordex.` prefix (rather than the
+            // recommended `{operation} {model}`) so the audit timeline stays
+            // node-addressable; operation and model ride as attributes.
+            "kind": 3,
             "startTimeUnixNano": iso_to_nanos(&e.started_at),
             "endTimeUnixNano": iso_to_nanos(&e.ended_at),
             "attributes": attrs,
@@ -389,5 +479,100 @@ mod tests {
         let doc = r#"[{"name":"a","startTimeUnixNano":"0","endTimeUnixNano":"1000000000"}]"#;
         let imported = import(doc).unwrap();
         assert_eq!(imported.spans, 1);
+    }
+
+    #[test]
+    fn semconv_version_pin_is_declared() {
+        assert_eq!(super::GENAI_SEMCONV_VERSION, "v0.1.0");
+        assert_eq!(
+            super::GENAI_SEMCONV_REPO,
+            "open-telemetry/semantic-conventions-genai"
+        );
+        assert_eq!(super::attr::PROVIDER_NAME, "gen_ai.provider.name");
+        assert_eq!(super::attr::OPERATION_NAME, "gen_ai.operation.name");
+        assert_eq!(super::attr::REQUEST_MODEL, "gen_ai.request.model");
+        assert_eq!(super::attr::RESPONSE_MODEL, "gen_ai.response.model");
+        assert_eq!(super::attr::USAGE_INPUT_TOKENS, "gen_ai.usage.input_tokens");
+        assert_eq!(
+            super::attr::USAGE_OUTPUT_TOKENS,
+            "gen_ai.usage.output_tokens"
+        );
+        assert_eq!(super::attr::CONVERSATION_ID, "gen_ai.conversation.id");
+    }
+
+    #[test]
+    fn export_uses_genai_v0_1_0_attribute_names() {
+        let imported = import(TRACE).unwrap();
+        let otlp = export(&imported.events).expect("export");
+        let doc: Value = serde_json::from_str(&otlp).expect("valid JSON");
+        let spans = doc["resourceSpans"][0]["scopeSpans"][0]["spans"]
+            .as_array()
+            .expect("spans array");
+        assert!(!spans.is_empty());
+        for span in spans {
+            let keys: Vec<&str> = span["attributes"]
+                .as_array()
+                .expect("attributes array")
+                .iter()
+                .filter_map(|a| a["key"].as_str())
+                .collect();
+            // Present on every span, whether or not the call carried a model.
+            for required in [super::attr::OPERATION_NAME, super::attr::CONVERSATION_ID] {
+                assert!(keys.contains(&required), "missing {required} in {keys:?}");
+            }
+            // A standard collector can ingest the span: 32-hex trace id,
+            // non-empty span id, CLIENT kind.
+            let trace_id = span["traceId"].as_str().expect("traceId");
+            assert_eq!(trace_id.len(), 32, "{trace_id}");
+            assert!(trace_id.bytes().all(|b| b.is_ascii_hexdigit()));
+            assert!(!span["spanId"].as_str().unwrap_or("").is_empty());
+            assert_eq!(span["kind"], 3);
+        }
+        // The model-carrying span bears the full v0.1.0 inference set.
+        let keys: Vec<&str> = spans[0]["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|a| a["key"].as_str())
+            .collect();
+        for required in [
+            super::attr::PROVIDER_NAME,
+            super::attr::REQUEST_MODEL,
+            super::attr::RESPONSE_MODEL,
+            super::attr::USAGE_INPUT_TOKENS,
+            super::attr::USAGE_OUTPUT_TOKENS,
+        ] {
+            assert!(keys.contains(&required), "missing {required} in {keys:?}");
+        }
+        // No stale pre-move-only output: the canonical provider key must be
+        // present, not just the legacy duplicate.
+        assert!(keys.contains(&super::attr::PROVIDER_NAME));
+        // Operation and conversation bindings are exact.
+        let first_keys: std::collections::BTreeMap<&str, &Value> = spans[0]["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| (a["key"].as_str().unwrap(), &a["value"]))
+            .collect();
+        assert_eq!(
+            first_keys[super::attr::OPERATION_NAME]["stringValue"],
+            Value::String(super::OPERATION_CHAT.to_string())
+        );
+        assert_eq!(
+            first_keys[super::attr::CONVERSATION_ID]["stringValue"],
+            Value::String(imported.events[0].run_id.clone())
+        );
+    }
+
+    #[test]
+    fn provider_prefers_new_name_but_still_reads_legacy_system() {
+        let legacy = r#"[{"name":"opencoordex.n","startTimeUnixNano":"0","endTimeUnixNano":"1000000000","attributes":[{"key":"gen_ai.system","value":{"stringValue":"eu"}}]}]"#;
+        let imported = import(legacy).unwrap();
+        assert_eq!(imported.events[0].provider.as_deref(), Some("eu"));
+
+        let modern = r#"[{"name":"opencoordex.n","startTimeUnixNano":"0","endTimeUnixNano":"1000000000","attributes":[{"key":"gen_ai.system","value":{"stringValue":"legacy"}},{"key":"gen_ai.provider.name","value":{"stringValue":"modern"}}]}]"#;
+        let imported = import(modern).unwrap();
+        // Canonical v0.1.0 name wins when both are present.
+        assert_eq!(imported.events[0].provider.as_deref(), Some("modern"));
     }
 }

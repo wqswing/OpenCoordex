@@ -3,7 +3,9 @@
 use multi_agent_core::traits::{
     ApprovalGate, ArtifactStore, LlmClient, SessionStore, ToolRegistry,
 };
+use multi_agent_governance::rbac::UserContext;
 use multi_agent_governance::Guardrail;
+use multi_agent_skills::access::PolicyTable;
 use std::sync::Arc;
 
 use crate::capability::{
@@ -27,6 +29,11 @@ pub struct ReActBuilder {
     approval_gate: Option<Arc<dyn ApprovalGate>>,
     policy_engine: Option<Arc<tokio::sync::RwLock<multi_agent_governance::PolicyEngine>>>,
     event_emitter: Option<Arc<dyn multi_agent_core::traits::EventEmitter>>,
+    audit_store: Option<Arc<dyn multi_agent_governance::AuditStore>>,
+    /// 调用者身份（网关鉴权透传的 UserContext，含 roles）。
+    caller_context: Option<UserContext>,
+    /// 与 ToolRegistry 共享的访问策略表。
+    access_policies: Option<PolicyTable>,
 }
 
 impl ReActBuilder {
@@ -43,6 +50,9 @@ impl ReActBuilder {
             approval_gate: None,
             policy_engine: None,
             event_emitter: None,
+            audit_store: None,
+            caller_context: None,
+            access_policies: None,
         }
     }
 
@@ -165,6 +175,27 @@ impl ReActBuilder {
         self
     }
 
+    /// 设置工具输出拦截审计库（`TOOL_OUTPUT_BLOCKED` 记录落到此处）。
+    pub fn with_audit_store(mut self, store: Arc<dyn multi_agent_governance::AuditStore>) -> Self {
+        self.audit_store = Some(store);
+        self
+    }
+
+    /// 设置调用者身份（网关鉴权透传的 UserContext，含 roles）。
+    ///
+    /// 与 [`Self::with_access_policies`] 配合，把调用者角色传进执行路径；
+    /// 仅设置身份而不设策略表时不产生过滤（向后兼容）。
+    pub fn with_caller_context(mut self, caller: UserContext) -> Self {
+        self.caller_context = Some(caller);
+        self
+    }
+
+    /// 设置访问策略表（与 `DefaultToolRegistry::policy_table` 共享同一份）。
+    pub fn with_access_policies(mut self, policies: PolicyTable) -> Self {
+        self.access_policies = Some(policies);
+        self
+    }
+
     /// Build the ReActController.
     pub fn build(self) -> ReActController {
         ReActController {
@@ -178,6 +209,9 @@ impl ReActBuilder {
             approval_gate: self.approval_gate,
             policy_engine: self.policy_engine,
             event_emitter: self.event_emitter,
+            audit_store: self.audit_store,
+            caller_context: self.caller_context,
+            access_policies: self.access_policies,
         }
     }
 }

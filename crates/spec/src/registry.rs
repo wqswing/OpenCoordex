@@ -42,6 +42,14 @@ pub struct ModelEntry {
     pub model: String,
     pub residency: Vec<String>,
     pub price: Option<Price>,
+    /// Integration version that declares this model.
+    pub provider_version: String,
+    /// Model-level metadata, `None` means unknown (never guessed).
+    pub model_version: Option<String>,
+    pub snapshot: Option<String>,
+    pub parameters: Option<String>,
+    pub effective_from: Option<String>,
+    pub context: Option<String>,
 }
 
 impl Registry {
@@ -167,6 +175,12 @@ impl Registry {
                     model: model.id.clone(),
                     residency: m.residency.clone(),
                     price,
+                    provider_version: m.version.clone(),
+                    model_version: model.version.clone(),
+                    snapshot: model.snapshot.clone(),
+                    parameters: model.parameters.clone(),
+                    effective_from: model.effective_from.clone(),
+                    context: model.context.clone(),
                 });
             }
         }

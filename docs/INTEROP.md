@@ -43,13 +43,20 @@ guessed at.
 
 ### Attribute mapping
 
+Pinned to **`semantic-conventions-genai` v0.1.0** (2026-11-21); why this
+exact version, the full correspondence table, and the live-export pipeline
+are recorded in `docs/otel-genai.md`. `gen_ai.*` names below are the v0.1.0
+canonical keys; `gen_ai.system` survives only as a deprecated duplicate on
+export (and a fallback on import) for existing dashboards and archives.
+
 | OTLP | Event field |
 |---|---|
 | `name` (prefix `opencoordex.` stripped) | `node_id`, `node_title` |
 | `status.code` 1 / 2 | `completed` / `failed` |
 | `startTimeUnixNano`, `endTimeUnixNano` | `started_at`, `ended_at` (ISO 8601, UTC) |
-| `gen_ai.request.model` | `model` |
-| `gen_ai.system` | `provider` |
+| `gen_ai.operation.name` (`chat`), `gen_ai.conversation.id` | — (fixed op / `run_id`) |
+| `gen_ai.request.model` (+ `gen_ai.response.model` mirror) | `model` |
+| `gen_ai.provider.name` (legacy duplicate `gen_ai.system`) | `provider` |
 | `gen_ai.usage.input_tokens` / `output_tokens` | `tokens_in` / `tokens_out` |
 | `opencoordex.cost_usd` | `cost_usd` (absent → 0 with no price basis) |
 | `opencoordex.approver`, `opencoordex.decision` | same fields |

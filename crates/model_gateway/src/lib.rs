@@ -9,6 +9,7 @@
 
 pub mod config;
 pub mod jlens;
+pub mod model_catalog;
 pub mod pricing;
 pub mod providers;
 pub mod rig_client;
@@ -16,10 +17,13 @@ pub mod routing_client;
 pub mod selector;
 
 pub use jlens::{JLensLayerScore, JLensTrace, LocalJLensEvaluator};
+pub use model_catalog::{canonical_ref, DecisionLog, ModelCatalog, RoutingDecision};
 pub use pricing::{ModelPricing, PricingRegistry, SessionCostTracker};
 pub use providers::{MockLlmClient, ProviderRegistry};
 pub use rig_client::{create_default_client, RigConfig, RigLlmClient, RigProvider};
-pub use routing_client::TieredRoutingLlmClient;
+pub use routing_client::{
+    routing_key_for_tier, routing_model_ref_for_tier, TieredRoutingLlmClient,
+};
 pub use selector::AdaptiveModelSelector;
 
 use config::ProviderConfig;

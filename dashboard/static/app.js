@@ -497,9 +497,13 @@ function handleApprovalRequest(req) {
 
     // Display approval modal
     window.showApprovalModal = function (req) {
-        document.getElementById('appr-tool').textContent = req.tool || 'Research Agent';
+        // 服务端下发的 ApprovalRequest 字段为 tool_name / args，
+        // 审批前必须把完整工具参数展示出来（调用前让人看得见）。
+        const toolName = req.tool_name || req.tool || 'Research Agent';
+        const fullArgs = req.args !== undefined ? req.args : (req.params || {});
+        document.getElementById('appr-tool').textContent = toolName;
         document.getElementById('appr-context').textContent = req.context || 'Task Execution';
-        document.getElementById('appr-args').textContent = JSON.stringify(req.params || {}, null, 2);
+        document.getElementById('appr-args').textContent = JSON.stringify(fullArgs, null, 2);
         document.getElementById('appr-req-id').value = req.request_id;
         document.getElementById('appr-nonce').value = req.nonce;
         document.getElementById('appr-reason').value = '';
@@ -748,7 +752,7 @@ async function loadAuditLogs() {
 
         const tbody = document.getElementById('audit-body');
         if (entries.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No audit entries found</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No audit entries found</td></tr>';
             return;
         }
 
@@ -759,6 +763,7 @@ async function loadAuditLogs() {
                 <td>${e.action}</td>
                 <td>${e.resource}</td>
                 <td><span class="outcome-${e.outcome?.toLowerCase()}">${e.outcome}</span></td>
+                <td>${renderAiLabelBadge(e.metadata)}</td>
             </tr>
         `).join('');
     } catch (err) {
@@ -1253,6 +1258,25 @@ window.resolveAnomaly = async (id, action) => {
         console.error('Failed to take action on anomaly', err);
     }
 };
+
+// =========================================
+// AI内容标识徽标（合成内容双标识 MVP：审计表 AI标识列渲染）
+// =========================================
+function renderAiLabelBadge(metadata) {
+    const label = metadata?.ai_label || metadata?.label;
+    if (!label) {
+        if (metadata && (metadata.trace_id || metadata.content_hash)) {
+            const short = String(metadata.trace_id || '').slice(0, 8);
+            return `<span class="ai-label-badge" title="隐式元数据已留存（无原文）">隐式标识${short ? ` · trace ${escapeHtml(short)}…` : ''}</span>`;
+        }
+        return '<span class="ai-label-none">—</span>';
+    }
+    const short = String(label.trace_id || '').slice(0, 8);
+    const model = escapeHtml(String(label.model || 'unknown'));
+    const text = `AI生成 · ${escapeHtml(String(label.generator || 'OpenCoordex'))} · ${model} · trace ${escapeHtml(short)}…`;
+    const title = `version=${escapeHtml(String(label.version || ''))} hash=${escapeHtml(String(label.content_hash || '').slice(0, 16))}…`;
+    return `<span class="ai-label-badge" title="${title}">${text}</span>`;
+}
 
 // =========================================
 // Initial Load

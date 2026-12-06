@@ -31,6 +31,7 @@ use crate::control::RunControl;
 use crate::progress::{HarnessEvent, ProgressCallback};
 use crate::schema::{Suite, SuiteResult, SuiteRunConfig};
 use crate::suite::{run_suite_with_config, SuiteContext};
+use opencoordex_spec::sign::KeyPair;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -116,6 +117,10 @@ struct Inner {
     queue: Mutex<Vec<QueuedItem>>,
     records: Mutex<HashMap<RunId, Arc<Record>>>,
     notify: Notify,
+    /// Ephemeral sealing key: generated per scheduler, memory-only, never
+    /// persisted. Its public half is the trust root for every sealed report
+    /// this scheduler produces (see `Scheduler::sealing_pubkey`).
+    signing_key: KeyPair,
 }
 
 /// Background-run scheduler. Cheap to clone: clones share all state.
@@ -127,6 +132,8 @@ pub struct Scheduler {
 impl Scheduler {
     /// Synchronous constructor: builds shared state plus a wakeup, spawns
     /// nothing. The dispatcher task starts lazily on the first `submit`.
+    /// A fresh ephemeral Ed25519 sealing key is generated here: it lives
+    /// only in memory and is never written to disk or the journal.
     pub fn new(kind: QueueKind, max_runs: usize) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -137,6 +144,7 @@ impl Scheduler {
                 queue: Mutex::new(Vec::new()),
                 records: Mutex::new(HashMap::new()),
                 notify: Notify::new(),
+                signing_key: KeyPair::generate(),
             }),
         }
     }
@@ -315,6 +323,14 @@ impl Scheduler {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         body.sealed.clone()
+    }
+
+    /// Hex Ed25519 public key this scheduler seals with. Distribute it out
+    /// of band: a verifier pins this value and calls
+    /// `sealed::verify_report_with_key(&report, trusted)` — offline, no
+    /// network. The private half never leaves this process.
+    pub fn sealing_pubkey(&self) -> String {
+        self.inner.signing_key.public_hex()
     }
 }
 
@@ -584,14 +600,21 @@ fn finish_ok(inner: &Arc<Inner>, id: &str, result: SuiteResult) {
     // Seal now, while the suite digests kept at submit are still here. A
     // seal failure must not drop the verdict: it is warned and the result
     // is kept unsealed (the plaintext guard only trips on a real leak).
-    let sealed =
-        match crate::sealed::seal_with_digests(id, &record.suite_id, &record.inputs, &result) {
-            Ok(report) => Some(Arc::new(report)),
-            Err(e) => {
-                tracing::warn!(run_id = %id, error = %e, "sealed report skipped");
-                None
-            }
-        };
+    // The scheduler's ephemeral key signs; only its public half enters the
+    // report.
+    let sealed = match crate::sealed::seal_with_digests(
+        id,
+        &record.suite_id,
+        &record.inputs,
+        &result,
+        &inner.signing_key,
+    ) {
+        Ok(report) => Some(Arc::new(report)),
+        Err(e) => {
+            tracing::warn!(run_id = %id, error = %e, "sealed report skipped");
+            None
+        }
+    };
     let mut body = record
         .body
         .lock()

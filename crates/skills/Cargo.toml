@@ -15,6 +15,7 @@ tokio.workspace = true
 tokio-stream.workspace = true
 futures.workspace = true
 async-trait.workspace = true
+chrono = "0.4.43"
 sha2 = "0.10"
 tracing.workspace = true
 serde.workspace = true
