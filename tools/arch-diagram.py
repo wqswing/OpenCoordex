@@ -4,123 +4,138 @@
 Every label must describe code that exists on main. Aspirational items
 (multi-tenancy, cross-process recovery, extra provider adapters,
 billing) are NOT drawn; known boundaries are listed in the footnote.
+Design goal: clarity first -- big type, numbered flow, unmissable arrows.
 Run: python3 tools/arch-diagram.py
 """
 import html
 
-W, H = 1800, 1040
-BG = "#0b1220"
-LANE = "#111a2e"
-BOX = "#16233d"
+W, H = 1800, 1180
+BG = "#0a1120"
+LANE = "#131c33"
+BOX = "#1a2542"
 ACCENT = "#38bdf8"
 GREEN = "#34d399"
 AMBER = "#fbbf24"
-TEXT = "#e2e8f0"
-DIM = "#94a3b8"
+TEXT = "#f1f5f9"
+DIM = "#a8b8d0"
 
 lanes = [
-    ("CLIENTS", "#64748b", [
-        ("REST / WebSocket / Webhooks", "ingress"),
-        ("Dashboard (admin console)", "ingress"),
-        ("CLI / SDK", "ingress"),
+    ("CLIENTS", "#7d8aa5", [
+        "REST / WebSocket / Webhooks",
+        "Dashboard (admin console)",
+        "CLI / SDK",
     ]),
-    ("GATEWAY  ·  fail-closed ingress", ACCENT, [
-        ("OIDC / JWT auth\nroles mapped to RBAC", "auth"),
-        ("per-key quotas\n429 / 503 + audit", "auth"),
-        ("intent router\nfast vs mission", "route"),
-        ("semantic cache\ntenant-scoped + metrics", "route"),
-        ("traceparent\nparse + echo", "route"),
-        ("synthetic labels\ntamper-evident", "route"),
+    ("1 - GATEWAY: fail-closed ingress", ACCENT, [
+        "OIDC / JWT auth\nroles mapped to RBAC",
+        "per-key quotas\n429 / 503 + audit",
+        "intent router\nfast vs mission",
+        "semantic cache\ntenant-scoped + metrics",
+        "traceparent\nparse + echo",
+        "synthetic labels\ntamper-evident",
     ]),
-    ("AGENT RUNTIME  ·  controller", GREEN, [
-        ("guardrails\nin + out", "gov"),
-        ("HITL approval\ndeny without identity", "gov"),
-        ("ReAct + DAG / SOP\nexecutor", "run"),
-        ("tools: builtin\nMCP pinned · sandbox", "run"),
-        ("outputs delimited\nrescreened before history", "gov"),
-        ("registry filtered\nby caller role", "gov"),
+    ("2 - AGENT RUNTIME: controller", GREEN, [
+        "guardrails\nin + out",
+        "HITL approval\ndeny without identity",
+        "ReAct + DAG / SOP\nexecutor",
+        "tools: builtin\nMCP pinned, sandbox",
+        "outputs delimited\nrescreened before history",
+        "registry filtered\nby caller role",
     ]),
-    ("MODEL GATEWAY  ·  choice + failover", AMBER, [
-        ("inventory\nmodel@provider", "inv"),
-        ("task tiers\nfast / standard / premium", "inv"),
-        ("audited failover\nunknown refs error", "inv"),
-        ("OpenAI-compatible\n+ configured providers", "inv"),
+    ("3 - MODEL GATEWAY: choice + failover", AMBER, [
+        "inventory\nmodel@provider",
+        "task tiers\nfast / standard / premium",
+        "audited failover\nunknown refs error",
+        "OpenAI-compatible\n+ configured providers",
     ]),
-    ("EVIDENCE  ·  hash-chained, exportable", ACCENT, [
-        ("audit hash chain\nappend-only", "ev"),
-        ("sealed verdicts\nSHA-256 + Ed25519", "ev"),
-        ("digests only\nno raw customer text", "ev"),
-        ("OTLP / metrics\ndegraded explicit", "ev"),
+    ("4 - EVIDENCE: hash-chained, exportable", ACCENT, [
+        "audit hash chain\nappend-only",
+        "sealed verdicts\nSHA-256 + Ed25519",
+        "digests only\nno raw customer text",
+        "OTLP / metrics\ndegraded explicit",
     ]),
-    ("HARNESS  ·  async evaluation", GREEN, [
-        ("scheduler\nFifo / Priority / Delayed", "h"),
-        ("submit → snapshot\npause / resume / cancel", "h"),
-        ("case-granularity\nin-flight finishes", "h"),
-        ("sealed reports\nverify offline", "h"),
+    ("5 - HARNESS: async evaluation", GREEN, [
+        "scheduler\nFifo / Priority / Delayed",
+        "submit to snapshot\npause / resume / cancel",
+        "case-granularity\nin-flight finishes",
+        "sealed reports\nverify offline",
     ]),
 ]
 
-FOOT = ("Boundaries (deliberate, not roadmap): no multi-tenancy  ·  no cross-process recovery"
-        "  ·  token quotas metered, HTTP wiring pending")
+FOOT = ("Boundaries (deliberate, not roadmap): no multi-tenancy  |  no cross-process recovery"
+        "  |  token quotas metered, HTTP wiring pending")
 
 
 def esc(s):
     return html.escape(s)
 
 
-def multiline(x, y, text, size=17, fill=TEXT, anchor="middle"):
+def text_block(x, y, text, size, fill=TEXT, anchor="middle", bold=False):
     out = []
+    weight = ' font-weight="bold"' if bold else ""
     for i, line in enumerate(text.split("\n")):
         out.append(
-            f'<text x="{x}" y="{y + i * (size + 6)}" text-anchor="{anchor}" '
-            f'font-family="system-ui, sans-serif" font-size="{size}" fill="{fill}">{esc(line)}</text>'
+            '<text x="%s" y="%s" text-anchor="%s" '
+            'font-family="system-ui, sans-serif" font-size="%s"%s fill="%s">%s</text>'
+            % (x, y + i * (size + 9), anchor, size, weight, fill, esc(line))
         )
     return "\n".join(out)
 
 
 def main():
-    top = 86
-    lane_h = 128
-    gap = 26
+    top = 96
+    lane_h = 142
+    gap = 34
     parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">',
-        f'<rect width="{W}" height="{H}" fill="{BG}"/>',
-        '<defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" '
-        'orient="auto"><path d="M0,0 L8,3 L0,6" fill="none" stroke="#38bdf8" stroke-width="2"/>'
-        '"</marker></defs>',
+        '<svg xmlns="http://www.w3.org/2000/svg" '
+        'width="%s" height="%s" viewBox="0 0 %s %s">' % (W, H, W, H),
+        '<rect width="%s" height="%s" fill="%s"/>' % (W, H, BG),
+        '<defs><marker id="arr" markerWidth="14" markerHeight="14" refX="10" refY="4" '
+        'orient="auto"><path d="M0,0 L12,4 L0,8" fill="none" stroke="#38bdf8" '
+        'stroke-width="3"/></marker></defs>',
+        text_block(W // 2, 36, "OpenCoordex -- auditable execution", 30, bold=True),
+        text_block(W // 2, 68,
+                   "single binary  |  fail-closed  |  every model/tool call hash-chained",
+                   17, fill=DIM),
     ]
-    parts.append(multiline(W // 2, 34, "OpenCoordex — auditable execution", size=26))
-    parts.append(multiline(
-        W // 2, 62,
-        "single binary  ·  fail-closed  ·  every model/tool call hash-chained",
-        size=15, fill=DIM))
 
     y = top
-    box_w = 220
-    for title, color, boxes in lanes:
-        parts.append(f'<rect x="30" y="{y}" width="{W - 60}" height="{lane_h}" rx="12" fill="{LANE}"/>')
+    box_max_w = 250
+    for li, (title, color, boxes) in enumerate(lanes):
         parts.append(
-            f'<text x="48" y="{y + 30}" font-family="system-ui, sans-serif" '
-            f'font-size="16" font-weight="bold" fill="{color}">{esc(title)}</text>')
+            '<rect x="30" y="%s" width="%s" height="%s" rx="14" '
+            'fill="%s" stroke="%s" stroke-opacity="0.35" stroke-width="1.5"/>'
+            % (y, W - 60, lane_h, LANE, color))
+        parts.append(
+            '<text x="52" y="%s" font-family="system-ui, sans-serif" '
+            'font-size="20" font-weight="bold" fill="%s">%s</text>'
+            % (y + 36, color, esc(title)))
         n = len(boxes)
-        span = W - 60 - 40
+        span = W - 60 - 60
         step = span / max(n, 1)
-        cy = y + 78
-        for i, (label, _kind) in enumerate(boxes):
-            cx = 30 + 20 + step * i + step / 2
-            bw = min(box_w, step - 24)
+        cy = y + 92
+        for i, label in enumerate(boxes):
+            cx = 30 + 30 + step * i + step / 2
+            bw = min(box_max_w, step - 28)
             parts.append(
-                f'<rect x="{cx - bw / 2:.0f}" y="{cy - 34}" width="{bw:.0f}" height="68" '
-                f'rx="9" fill="{BOX}" stroke="{color}" stroke-opacity="0.45"/>')
-            parts.append(multiline(cx, cy - 8, label, size=15))
-        # arrow to next lane
-        if y + lane_h + gap < H - 60:
+                '<rect x="%d" y="%s" width="%d" height="76" '
+                'rx="10" fill="%s" stroke="%s" stroke-opacity="0.6" stroke-width="1.5"/>'
+                % (cx - bw / 2, cy - 38, bw, BOX, color))
+            parts.append(text_block(cx, cy - 9, label, 18))
+        if li < len(lanes) - 1:
+            x = W // 2
             parts.append(
-                f'<line x1="{W // 2}" y1="{y + lane_h}" x2="{W // 2}" y2="{y + lane_h + gap}" '
-                f'stroke="{ACCENT}" stroke-width="3" marker-end="url(#arr)"/>')
+                '<line x1="%s" y1="%s" x2="%s" y2="%s" '
+                'stroke="%s" stroke-width="4" marker-end="url(#arr)"/>'
+                % (x, y + lane_h, x, y + lane_h + gap, ACCENT))
+            parts.append(
+                '<circle cx="%s" cy="%s" r="13" fill="%s"/>' % (x + 26, y + lane_h + gap // 2, ACCENT))
+            parts.append(
+                '<text x="%s" y="%s" text-anchor="middle" '
+                'font-family="system-ui, sans-serif" font-size="16" font-weight="bold" '
+                'fill="%s">%s</text>' % (x + 26, y + lane_h + gap // 2 + 6, BG, li + 1))
         y += lane_h + gap
 
-    parts.append(multiline(W // 2, H - 24, FOOT, size=14, fill=DIM))
+    parts.append(text_block(W // 2, H - 22, FOOT, 15, fill=DIM))
     svg = "\n".join(parts) + "\n</svg>\n"
     with open("assets/opencoordex_architecture.svg", "w", encoding="utf-8") as f:
         f.write(svg)

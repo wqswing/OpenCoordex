@@ -1,102 +1,112 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1040" viewBox="0 0 1800 1040">
-<rect width="1800" height="1040" fill="#0b1220"/>
-<defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6" fill="none" stroke="#38bdf8" stroke-width="2"/>"</marker></defs>
-<text x="900" y="34" text-anchor="middle" font-family="system-ui, sans-serif" font-size="26" fill="#e2e8f0">OpenCoordex — auditable execution</text>
-<text x="900" y="62" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#94a3b8">single binary  ·  fail-closed  ·  every model/tool call hash-chained</text>
-<rect x="30" y="86" width="1740" height="128" rx="12" fill="#111a2e"/>
-<text x="48" y="116" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#64748b">CLIENTS</text>
-<rect x="223" y="130" width="220" height="68" rx="9" fill="#16233d" stroke="#64748b" stroke-opacity="0.45"/>
-<text x="333.3333333333333" y="156" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">REST / WebSocket / Webhooks</text>
-<rect x="790" y="130" width="220" height="68" rx="9" fill="#16233d" stroke="#64748b" stroke-opacity="0.45"/>
-<text x="900.0" y="156" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">Dashboard (admin console)</text>
-<rect x="1357" y="130" width="220" height="68" rx="9" fill="#16233d" stroke="#64748b" stroke-opacity="0.45"/>
-<text x="1466.6666666666665" y="156" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">CLI / SDK</text>
-<line x1="900" y1="214" x2="900" y2="240" stroke="#38bdf8" stroke-width="3" marker-end="url(#arr)"/>
-<rect x="30" y="240" width="1740" height="128" rx="12" fill="#111a2e"/>
-<text x="48" y="270" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#38bdf8">GATEWAY  ·  fail-closed ingress</text>
-<rect x="82" y="284" width="220" height="68" rx="9" fill="#16233d" stroke="#38bdf8" stroke-opacity="0.45"/>
-<text x="191.66666666666666" y="310" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">OIDC / JWT auth</text>
-<text x="191.66666666666666" y="331" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">roles mapped to RBAC</text>
-<rect x="365" y="284" width="220" height="68" rx="9" fill="#16233d" stroke="#38bdf8" stroke-opacity="0.45"/>
-<text x="475.0" y="310" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">per-key quotas</text>
-<text x="475.0" y="331" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">429 / 503 + audit</text>
-<rect x="648" y="284" width="220" height="68" rx="9" fill="#16233d" stroke="#38bdf8" stroke-opacity="0.45"/>
-<text x="758.3333333333333" y="310" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">intent router</text>
-<text x="758.3333333333333" y="331" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">fast vs mission</text>
-<rect x="932" y="284" width="220" height="68" rx="9" fill="#16233d" stroke="#38bdf8" stroke-opacity="0.45"/>
-<text x="1041.6666666666667" y="310" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">semantic cache</text>
-<text x="1041.6666666666667" y="331" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">tenant-scoped + metrics</text>
-<rect x="1215" y="284" width="220" height="68" rx="9" fill="#16233d" stroke="#38bdf8" stroke-opacity="0.45"/>
-<text x="1325.0" y="310" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">traceparent</text>
-<text x="1325.0" y="331" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">parse + echo</text>
-<rect x="1498" y="284" width="220" height="68" rx="9" fill="#16233d" stroke="#38bdf8" stroke-opacity="0.45"/>
-<text x="1608.3333333333333" y="310" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">synthetic labels</text>
-<text x="1608.3333333333333" y="331" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">tamper-evident</text>
-<line x1="900" y1="368" x2="900" y2="394" stroke="#38bdf8" stroke-width="3" marker-end="url(#arr)"/>
-<rect x="30" y="394" width="1740" height="128" rx="12" fill="#111a2e"/>
-<text x="48" y="424" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#34d399">AGENT RUNTIME  ·  controller</text>
-<rect x="82" y="438" width="220" height="68" rx="9" fill="#16233d" stroke="#34d399" stroke-opacity="0.45"/>
-<text x="191.66666666666666" y="464" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">guardrails</text>
-<text x="191.66666666666666" y="485" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">in + out</text>
-<rect x="365" y="438" width="220" height="68" rx="9" fill="#16233d" stroke="#34d399" stroke-opacity="0.45"/>
-<text x="475.0" y="464" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">HITL approval</text>
-<text x="475.0" y="485" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">deny without identity</text>
-<rect x="648" y="438" width="220" height="68" rx="9" fill="#16233d" stroke="#34d399" stroke-opacity="0.45"/>
-<text x="758.3333333333333" y="464" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">ReAct + DAG / SOP</text>
-<text x="758.3333333333333" y="485" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">executor</text>
-<rect x="932" y="438" width="220" height="68" rx="9" fill="#16233d" stroke="#34d399" stroke-opacity="0.45"/>
-<text x="1041.6666666666667" y="464" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">tools: builtin</text>
-<text x="1041.6666666666667" y="485" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">MCP pinned · sandbox</text>
-<rect x="1215" y="438" width="220" height="68" rx="9" fill="#16233d" stroke="#34d399" stroke-opacity="0.45"/>
-<text x="1325.0" y="464" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">outputs delimited</text>
-<text x="1325.0" y="485" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">rescreened before history</text>
-<rect x="1498" y="438" width="220" height="68" rx="9" fill="#16233d" stroke="#34d399" stroke-opacity="0.45"/>
-<text x="1608.3333333333333" y="464" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">registry filtered</text>
-<text x="1608.3333333333333" y="485" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">by caller role</text>
-<line x1="900" y1="522" x2="900" y2="548" stroke="#38bdf8" stroke-width="3" marker-end="url(#arr)"/>
-<rect x="30" y="548" width="1740" height="128" rx="12" fill="#111a2e"/>
-<text x="48" y="578" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#fbbf24">MODEL GATEWAY  ·  choice + failover</text>
-<rect x="152" y="592" width="220" height="68" rx="9" fill="#16233d" stroke="#fbbf24" stroke-opacity="0.45"/>
-<text x="262.5" y="618" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">inventory</text>
-<text x="262.5" y="639" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">model@provider</text>
-<rect x="578" y="592" width="220" height="68" rx="9" fill="#16233d" stroke="#fbbf24" stroke-opacity="0.45"/>
-<text x="687.5" y="618" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">task tiers</text>
-<text x="687.5" y="639" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">fast / standard / premium</text>
-<rect x="1002" y="592" width="220" height="68" rx="9" fill="#16233d" stroke="#fbbf24" stroke-opacity="0.45"/>
-<text x="1112.5" y="618" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">audited failover</text>
-<text x="1112.5" y="639" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">unknown refs error</text>
-<rect x="1428" y="592" width="220" height="68" rx="9" fill="#16233d" stroke="#fbbf24" stroke-opacity="0.45"/>
-<text x="1537.5" y="618" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">OpenAI-compatible</text>
-<text x="1537.5" y="639" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">+ configured providers</text>
-<line x1="900" y1="676" x2="900" y2="702" stroke="#38bdf8" stroke-width="3" marker-end="url(#arr)"/>
-<rect x="30" y="702" width="1740" height="128" rx="12" fill="#111a2e"/>
-<text x="48" y="732" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#38bdf8">EVIDENCE  ·  hash-chained, exportable</text>
-<rect x="152" y="746" width="220" height="68" rx="9" fill="#16233d" stroke="#38bdf8" stroke-opacity="0.45"/>
-<text x="262.5" y="772" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">audit hash chain</text>
-<text x="262.5" y="793" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">append-only</text>
-<rect x="578" y="746" width="220" height="68" rx="9" fill="#16233d" stroke="#38bdf8" stroke-opacity="0.45"/>
-<text x="687.5" y="772" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">sealed verdicts</text>
-<text x="687.5" y="793" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">SHA-256 + Ed25519</text>
-<rect x="1002" y="746" width="220" height="68" rx="9" fill="#16233d" stroke="#38bdf8" stroke-opacity="0.45"/>
-<text x="1112.5" y="772" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">digests only</text>
-<text x="1112.5" y="793" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">no raw customer text</text>
-<rect x="1428" y="746" width="220" height="68" rx="9" fill="#16233d" stroke="#38bdf8" stroke-opacity="0.45"/>
-<text x="1537.5" y="772" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">OTLP / metrics</text>
-<text x="1537.5" y="793" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">degraded explicit</text>
-<line x1="900" y1="830" x2="900" y2="856" stroke="#38bdf8" stroke-width="3" marker-end="url(#arr)"/>
-<rect x="30" y="856" width="1740" height="128" rx="12" fill="#111a2e"/>
-<text x="48" y="886" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#34d399">HARNESS  ·  async evaluation</text>
-<rect x="152" y="900" width="220" height="68" rx="9" fill="#16233d" stroke="#34d399" stroke-opacity="0.45"/>
-<text x="262.5" y="926" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">scheduler</text>
-<text x="262.5" y="947" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">Fifo / Priority / Delayed</text>
-<rect x="578" y="900" width="220" height="68" rx="9" fill="#16233d" stroke="#34d399" stroke-opacity="0.45"/>
-<text x="687.5" y="926" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">submit → snapshot</text>
-<text x="687.5" y="947" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">pause / resume / cancel</text>
-<rect x="1002" y="900" width="220" height="68" rx="9" fill="#16233d" stroke="#34d399" stroke-opacity="0.45"/>
-<text x="1112.5" y="926" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">case-granularity</text>
-<text x="1112.5" y="947" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">in-flight finishes</text>
-<rect x="1428" y="900" width="220" height="68" rx="9" fill="#16233d" stroke="#34d399" stroke-opacity="0.45"/>
-<text x="1537.5" y="926" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">sealed reports</text>
-<text x="1537.5" y="947" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#e2e8f0">verify offline</text>
-<text x="900" y="1016" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" fill="#94a3b8">Boundaries (deliberate, not roadmap): no multi-tenancy  ·  no cross-process recovery  ·  token quotas metered, HTTP wiring pending</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1180" viewBox="0 0 1800 1180">
+<rect width="1800" height="1180" fill="#0a1120"/>
+<defs><marker id="arr" markerWidth="14" markerHeight="14" refX="10" refY="4" orient="auto"><path d="M0,0 L12,4 L0,8" fill="none" stroke="#38bdf8" stroke-width="3"/></marker></defs>
+<text x="900" y="36" text-anchor="middle" font-family="system-ui, sans-serif" font-size="30" font-weight="bold" fill="#f1f5f9">OpenCoordex -- auditable execution</text>
+<text x="900" y="68" text-anchor="middle" font-family="system-ui, sans-serif" font-size="17" fill="#a8b8d0">single binary  |  fail-closed  |  every model/tool call hash-chained</text>
+<rect x="30" y="96" width="1740" height="142" rx="14" fill="#131c33" stroke="#7d8aa5" stroke-opacity="0.35" stroke-width="1.5"/>
+<text x="52" y="132" font-family="system-ui, sans-serif" font-size="20" font-weight="bold" fill="#7d8aa5">CLIENTS</text>
+<rect x="215" y="150" width="250" height="76" rx="10" fill="#1a2542" stroke="#7d8aa5" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="340.0" y="179" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">REST / WebSocket / Webhooks</text>
+<rect x="775" y="150" width="250" height="76" rx="10" fill="#1a2542" stroke="#7d8aa5" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="900.0" y="179" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">Dashboard (admin console)</text>
+<rect x="1335" y="150" width="250" height="76" rx="10" fill="#1a2542" stroke="#7d8aa5" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1460.0" y="179" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">CLI / SDK</text>
+<line x1="900" y1="238" x2="900" y2="272" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/>
+<circle cx="926" cy="255" r="13" fill="#38bdf8"/>
+<text x="926" y="261" text-anchor="middle" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0a1120">1</text>
+<rect x="30" y="272" width="1740" height="142" rx="14" fill="#131c33" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1.5"/>
+<text x="52" y="308" font-family="system-ui, sans-serif" font-size="20" font-weight="bold" fill="#38bdf8">1 - GATEWAY: fail-closed ingress</text>
+<rect x="75" y="326" width="250" height="76" rx="10" fill="#1a2542" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="200.0" y="355" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">OIDC / JWT auth</text>
+<text x="200.0" y="382" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">roles mapped to RBAC</text>
+<rect x="355" y="326" width="250" height="76" rx="10" fill="#1a2542" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="480.0" y="355" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">per-key quotas</text>
+<text x="480.0" y="382" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">429 / 503 + audit</text>
+<rect x="635" y="326" width="250" height="76" rx="10" fill="#1a2542" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="760.0" y="355" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">intent router</text>
+<text x="760.0" y="382" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">fast vs mission</text>
+<rect x="915" y="326" width="250" height="76" rx="10" fill="#1a2542" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1040.0" y="355" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">semantic cache</text>
+<text x="1040.0" y="382" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">tenant-scoped + metrics</text>
+<rect x="1195" y="326" width="250" height="76" rx="10" fill="#1a2542" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1320.0" y="355" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">traceparent</text>
+<text x="1320.0" y="382" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">parse + echo</text>
+<rect x="1475" y="326" width="250" height="76" rx="10" fill="#1a2542" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1600.0" y="355" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">synthetic labels</text>
+<text x="1600.0" y="382" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">tamper-evident</text>
+<line x1="900" y1="414" x2="900" y2="448" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/>
+<circle cx="926" cy="431" r="13" fill="#38bdf8"/>
+<text x="926" y="437" text-anchor="middle" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0a1120">2</text>
+<rect x="30" y="448" width="1740" height="142" rx="14" fill="#131c33" stroke="#34d399" stroke-opacity="0.35" stroke-width="1.5"/>
+<text x="52" y="484" font-family="system-ui, sans-serif" font-size="20" font-weight="bold" fill="#34d399">2 - AGENT RUNTIME: controller</text>
+<rect x="75" y="502" width="250" height="76" rx="10" fill="#1a2542" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="200.0" y="531" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">guardrails</text>
+<text x="200.0" y="558" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">in + out</text>
+<rect x="355" y="502" width="250" height="76" rx="10" fill="#1a2542" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="480.0" y="531" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">HITL approval</text>
+<text x="480.0" y="558" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">deny without identity</text>
+<rect x="635" y="502" width="250" height="76" rx="10" fill="#1a2542" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="760.0" y="531" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">ReAct + DAG / SOP</text>
+<text x="760.0" y="558" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">executor</text>
+<rect x="915" y="502" width="250" height="76" rx="10" fill="#1a2542" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1040.0" y="531" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">tools: builtin</text>
+<text x="1040.0" y="558" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">MCP pinned, sandbox</text>
+<rect x="1195" y="502" width="250" height="76" rx="10" fill="#1a2542" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1320.0" y="531" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">outputs delimited</text>
+<text x="1320.0" y="558" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">rescreened before history</text>
+<rect x="1475" y="502" width="250" height="76" rx="10" fill="#1a2542" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1600.0" y="531" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">registry filtered</text>
+<text x="1600.0" y="558" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">by caller role</text>
+<line x1="900" y1="590" x2="900" y2="624" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/>
+<circle cx="926" cy="607" r="13" fill="#38bdf8"/>
+<text x="926" y="613" text-anchor="middle" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0a1120">3</text>
+<rect x="30" y="624" width="1740" height="142" rx="14" fill="#131c33" stroke="#fbbf24" stroke-opacity="0.35" stroke-width="1.5"/>
+<text x="52" y="660" font-family="system-ui, sans-serif" font-size="20" font-weight="bold" fill="#fbbf24">3 - MODEL GATEWAY: choice + failover</text>
+<rect x="145" y="678" width="250" height="76" rx="10" fill="#1a2542" stroke="#fbbf24" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="270.0" y="707" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">inventory</text>
+<text x="270.0" y="734" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">model@provider</text>
+<rect x="565" y="678" width="250" height="76" rx="10" fill="#1a2542" stroke="#fbbf24" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="690.0" y="707" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">task tiers</text>
+<text x="690.0" y="734" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">fast / standard / premium</text>
+<rect x="985" y="678" width="250" height="76" rx="10" fill="#1a2542" stroke="#fbbf24" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1110.0" y="707" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">audited failover</text>
+<text x="1110.0" y="734" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">unknown refs error</text>
+<rect x="1405" y="678" width="250" height="76" rx="10" fill="#1a2542" stroke="#fbbf24" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1530.0" y="707" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">OpenAI-compatible</text>
+<text x="1530.0" y="734" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">+ configured providers</text>
+<line x1="900" y1="766" x2="900" y2="800" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/>
+<circle cx="926" cy="783" r="13" fill="#38bdf8"/>
+<text x="926" y="789" text-anchor="middle" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0a1120">4</text>
+<rect x="30" y="800" width="1740" height="142" rx="14" fill="#131c33" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1.5"/>
+<text x="52" y="836" font-family="system-ui, sans-serif" font-size="20" font-weight="bold" fill="#38bdf8">4 - EVIDENCE: hash-chained, exportable</text>
+<rect x="145" y="854" width="250" height="76" rx="10" fill="#1a2542" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="270.0" y="883" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">audit hash chain</text>
+<text x="270.0" y="910" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">append-only</text>
+<rect x="565" y="854" width="250" height="76" rx="10" fill="#1a2542" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="690.0" y="883" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">sealed verdicts</text>
+<text x="690.0" y="910" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">SHA-256 + Ed25519</text>
+<rect x="985" y="854" width="250" height="76" rx="10" fill="#1a2542" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1110.0" y="883" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">digests only</text>
+<text x="1110.0" y="910" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">no raw customer text</text>
+<rect x="1405" y="854" width="250" height="76" rx="10" fill="#1a2542" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1530.0" y="883" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">OTLP / metrics</text>
+<text x="1530.0" y="910" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">degraded explicit</text>
+<line x1="900" y1="942" x2="900" y2="976" stroke="#38bdf8" stroke-width="4" marker-end="url(#arr)"/>
+<circle cx="926" cy="959" r="13" fill="#38bdf8"/>
+<text x="926" y="965" text-anchor="middle" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0a1120">5</text>
+<rect x="30" y="976" width="1740" height="142" rx="14" fill="#131c33" stroke="#34d399" stroke-opacity="0.35" stroke-width="1.5"/>
+<text x="52" y="1012" font-family="system-ui, sans-serif" font-size="20" font-weight="bold" fill="#34d399">5 - HARNESS: async evaluation</text>
+<rect x="145" y="1030" width="250" height="76" rx="10" fill="#1a2542" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="270.0" y="1059" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">scheduler</text>
+<text x="270.0" y="1086" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">Fifo / Priority / Delayed</text>
+<rect x="565" y="1030" width="250" height="76" rx="10" fill="#1a2542" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="690.0" y="1059" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">submit to snapshot</text>
+<text x="690.0" y="1086" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">pause / resume / cancel</text>
+<rect x="985" y="1030" width="250" height="76" rx="10" fill="#1a2542" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1110.0" y="1059" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">case-granularity</text>
+<text x="1110.0" y="1086" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">in-flight finishes</text>
+<rect x="1405" y="1030" width="250" height="76" rx="10" fill="#1a2542" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.5"/>
+<text x="1530.0" y="1059" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">sealed reports</text>
+<text x="1530.0" y="1086" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#f1f5f9">verify offline</text>
+<text x="900" y="1158" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#a8b8d0">Boundaries (deliberate, not roadmap): no multi-tenancy  |  no cross-process recovery  |  token quotas metered, HTTP wiring pending</text>
 </svg>
