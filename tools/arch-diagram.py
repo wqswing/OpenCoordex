@@ -1,145 +1,124 @@
 #!/usr/bin/env python3
-"""Regenerate assets/opencoordex_architecture.svg from verified reality.
+"""Regenerate assets/opencoordex_architecture.svg in the v1.05 visual
+language (dark gradient + glow filters), but with verified content only.
 
-Every label must describe code that exists on main. Aspirational items
-(multi-tenancy, cross-process recovery, extra provider adapters,
-billing) are NOT drawn; known boundaries are listed in the footnote.
-Design goal: clarity first -- big type, numbered flow, unmissable arrows.
-Run: python3 tools/arch-diagram.py
+Aspirational items (multi-tenancy, cross anything not on main) are NOT
+drawn. Run: python3 tools/arch-diagram-v2.py
 """
 import html
 
-W, H = 1800, 1180
-BG = "#0a1120"
-LANE = "#131c33"
-BOX = "#1a2542"
-ACCENT = "#38bdf8"
-GREEN = "#34d399"
-AMBER = "#fbbf24"
-TEXT = "#f1f5f9"
-DIM = "#a8b8d0"
+W, H = 1800, 980
+BG0, BG1 = "#0b1220", "#070b13"
 
-lanes = [
-    ("CLIENTS", "#7d8aa5", [
-        "REST / WebSocket / Webhooks",
-        "Dashboard (admin console)",
-        "CLI / SDK",
+PANELS = [
+    # (x, y, w, h, glow, stroke, title, rows[(text, cls)])
+    (40, 170, 540, 330, "glowCyan", "#59b7ff", "INGRESS", [
+        ("REST / WebSocket / Webhooks", "txt"),
+        ("Dashboard · CLI / SDK", "txt"),
+        ("fail-closed: no identity → 401", "muted"),
     ]),
-    ("1 - GATEWAY: fail-closed ingress", ACCENT, [
-        "OIDC / JWT auth\nroles mapped to RBAC",
-        "per-key quotas\n429 / 503 + audit",
-        "intent router\nfast vs mission",
-        "semantic cache\ntenant-scoped + metrics",
-        "traceparent\nparse + echo",
-        "synthetic labels\ntamper-evident",
+    (620, 170, 540, 330, "glowCyan", "#7bdcff", "GATEWAY — auth + quotas", [
+        ("OIDC / JWT, roles → RBAC", "txt"),
+        ("per-key quotas · 429/503 + audit", "txt"),
+        ("intent router · tenant cache", "txt"),
+        ("traceparent + synthetic labels", "muted"),
     ]),
-    ("2 - AGENT RUNTIME: controller", GREEN, [
-        "guardrails\nin + out",
-        "HITL approval\ndeny without identity",
-        "ReAct + DAG / SOP\nexecutor",
-        "tools: builtin\nMCP pinned, sandbox",
-        "outputs delimited\nrescreened before history",
-        "registry filtered\nby caller role",
+    (1200, 170, 560, 330, "glowGreen", "#63ffad", "AGENT RUNTIME — controller", [
+        ("guardrails in + out, rescreen", "txt"),
+        ("HITL approval gate", "txt"),
+        ("ReAct + DAG / SOP executor", "txt"),
+        ("tools: builtin · MCP pinned · sandbox", "muted"),
+        ("outputs delimited · registry role-filtered", "muted"),
     ]),
-    ("3 - MODEL GATEWAY: choice + failover", AMBER, [
-        "inventory\nmodel@provider",
-        "task tiers\nfast / standard / premium",
-        "audited failover\nunknown refs error",
-        "OpenAI-compatible\n+ configured providers",
+    (40, 540, 540, 330, "glowOrange", "#ffb35c", "MODEL GATEWAY — choice", [
+        ("inventory: model@provider", "txt"),
+        ("tiers fast / standard / premium", "txt"),
+        ("audited failover, OpenAI-compatible", "muted"),
     ]),
-    ("4 - EVIDENCE: hash-chained, exportable", ACCENT, [
-        "audit hash chain\nappend-only",
-        "sealed verdicts\nSHA-256 + Ed25519",
-        "digests only\nno raw customer text",
-        "OTLP / metrics\ndegraded explicit",
+    (620, 540, 540, 330, "glowPurple", "#b88cff", "EVIDENCE — hash-chained", [
+        ("audit hash chain, append-only", "txt"),
+        ("sealed verdicts: SHA-256 + Ed25519", "txt"),
+        ("digests only, no raw customer text", "muted"),
+        ("OTLP / metrics, degraded explicit", "muted"),
     ]),
-    ("5 - HARNESS: async evaluation", GREEN, [
-        "scheduler\nFifo / Priority / Delayed",
-        "submit to snapshot\npause / resume / cancel",
-        "case-granularity\nin-flight finishes",
-        "sealed reports\nverify offline",
+    (1200, 540, 560, 330, "glowGreen", "#63ffad", "HARNESS — async evaluation", [
+        ("scheduler: Fifo / Priority / Delayed", "txt"),
+        ("pause / resume / cancel at case bounds", "txt"),
+        ("sealed reports, verify offline", "muted"),
     ]),
 ]
 
-FOOT = ("Boundaries (deliberate, not roadmap): no multi-tenancy  |  no cross-process recovery"
-        "  |  token quotas metered, HTTP wiring pending")
+ARROWS = [
+    ("aC", "M 580 335 L 620 335"),
+    ("aG", "M 1160 335 L 1200 335"),
+    ("aO", "M 1470 500 L 1470 540"),
+    ("aP", "M 890 500 L 890 540"),
+    ("aG", "M 310 500 L 310 540"),
+]
 
 
 def esc(s):
     return html.escape(s)
 
 
-def text_block(x, y, text, size, fill=TEXT, anchor="middle", bold=False):
-    out = []
-    weight = ' font-weight="bold"' if bold else ""
-    for i, line in enumerate(text.split("\n")):
-        out.append(
-            '<text x="%s" y="%s" text-anchor="%s" '
-            'font-family="system-ui, sans-serif" font-size="%s"%s fill="%s">%s</text>'
-            % (x, y + i * (size + 9), anchor, size, weight, fill, esc(line))
-        )
-    return "\n".join(out)
-
-
 def main():
-    top = 96
-    lane_h = 142
-    gap = 34
-    parts = [
-        '<svg xmlns="http://www.w3.org/2000/svg" '
-        'width="%s" height="%s" viewBox="0 0 %s %s">' % (W, H, W, H),
-        '<rect width="%s" height="%s" fill="%s"/>' % (W, H, BG),
-        '<defs><marker id="arr" markerWidth="14" markerHeight="14" refX="10" refY="4" '
-        'orient="auto"><path d="M0,0 L12,4 L0,8" fill="none" stroke="#38bdf8" '
-        'stroke-width="3"/></marker></defs>',
-        text_block(W // 2, 36, "OpenCoordex -- auditable execution", 30, bold=True),
-        text_block(W // 2, 68,
-                   "single binary  |  fail-closed  |  every model/tool call hash-chained",
-                   17, fill=DIM),
-    ]
+    p = []
+    p.append('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">' % (W, H, W, H))
+    p.append('<defs>'
+             '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">'
+             '<stop offset="0%%" stop-color="%s"/><stop offset="100%%" stop-color="%s"/>'
+             '</linearGradient>' % (BG0, BG1))
+    p.append('<filter id="glowCyan" x="-50%" y="-50%" width="200%" height="200%">'
+             '<feGaussianBlur stdDeviation="4" result="b"/>'
+             '<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>')
+    p.append('<filter id="glowGreen" x="-50%" y="-50%" width="200%" height="200%">'
+             '<feGaussianBlur stdDeviation="4" result="b"/>'
+             '<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>')
+    p.append('<filter id="glowPurple" x="-50%" y="-50%" width="200%" height="200%">'
+             '<feGaussianBlur stdDeviation="4" result="b"/>'
+             '<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>')
+    p.append('<filter id="glowOrange" x="-50%" y="-50%" width="200%" height="200%">'
+             '<feGaussianBlur stdDeviation="4" result="b"/>'
+             '<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>')
+    for mid, col in (("mC", "#7bdcff"), ("mG", "#63ffad"), ("mP", "#b88cff"), ("mO", "#ffb35c")):
+        p.append('<marker id="%s" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">'
+                 '<path d="M0,0 L8,3 L0,6" fill="none" stroke="%s" stroke-width="1.6"/></marker>' % (mid, col))
+    p.append('</defs>')
+    p.append('<style>'
+             '.title { font: 700 40px system-ui, -apple-system, Segoe UI, Roboto, Arial; fill:#eaf2ff; letter-spacing:0.4px; }'
+             '.subtitle { font: 500 14px system-ui, -apple-system, Segoe UI, Roboto, Arial; fill:#9fb1cf; }'
+             '.hdr { font: 700 16px system-ui, -apple-system, Segoe UI, Roboto, Arial; fill:#eaf2ff; }'
+             '.txt { font: 500 12px system-ui, -apple-system, Segoe UI, Roboto, Arial; fill:#c7d4ee; }'
+             '.muted { font: 500 11px system-ui, -apple-system, Segoe UI, Roboto, Arial; fill:#93a6c7; }'
+             '.panel { fill: rgba(255,255,255,0.03); stroke-width:2; rx:18; ry:18; }'
+             '.aC { stroke:#7bdcff; stroke-width:1.4; fill:none; marker-end:url(#mC); }'
+             '.aG { stroke:#63ffad; stroke-width:1.4; fill:none; marker-end:url(#mG); }'
+             '.aP { stroke:#b88cff; stroke-width:1.4; fill:none; marker-end:url(#mP); }'
+             '.aO { stroke:#ffb35c; stroke-width:1.4; fill:none; marker-end:url(#mO); }'
+             '</style>')
+    p.append('<rect width="%d" height="%d" fill="url(#bg)"/>' % (W, H))
+    p.append('<text class="title" x="40" y="70">OpenCoordex — auditable execution</text>')
+    p.append('<text class="subtitle" x="40" y="100">single binary · fail-closed · every model/tool call hash-chained · only verified components drawn</text>')
+    p.append('<text class="subtitle" x="40" y="122">deliberate boundaries: no multi-tenancy · no cross-process recovery · token quotas HTTP wiring pending</text>')
 
-    y = top
-    box_max_w = 250
-    for li, (title, color, boxes) in enumerate(lanes):
-        parts.append(
-            '<rect x="30" y="%s" width="%s" height="%s" rx="14" '
-            'fill="%s" stroke="%s" stroke-opacity="0.35" stroke-width="1.5"/>'
-            % (y, W - 60, lane_h, LANE, color))
-        parts.append(
-            '<text x="52" y="%s" font-family="system-ui, sans-serif" '
-            'font-size="20" font-weight="bold" fill="%s">%s</text>'
-            % (y + 36, color, esc(title)))
-        n = len(boxes)
-        span = W - 60 - 60
-        step = span / max(n, 1)
-        cy = y + 92
-        for i, label in enumerate(boxes):
-            cx = 30 + 30 + step * i + step / 2
-            bw = min(box_max_w, step - 28)
-            parts.append(
-                '<rect x="%d" y="%s" width="%d" height="76" '
-                'rx="10" fill="%s" stroke="%s" stroke-opacity="0.6" stroke-width="1.5"/>'
-                % (cx - bw / 2, cy - 38, bw, BOX, color))
-            parts.append(text_block(cx, cy - 9, label, 18))
-        if li < len(lanes) - 1:
-            x = W // 2
-            parts.append(
-                '<line x1="%s" y1="%s" x2="%s" y2="%s" '
-                'stroke="%s" stroke-width="4" marker-end="url(#arr)"/>'
-                % (x, y + lane_h, x, y + lane_h + gap, ACCENT))
-            parts.append(
-                '<circle cx="%s" cy="%s" r="13" fill="%s"/>' % (x + 26, y + lane_h + gap // 2, ACCENT))
-            parts.append(
-                '<text x="%s" y="%s" text-anchor="middle" '
-                'font-family="system-ui, sans-serif" font-size="16" font-weight="bold" '
-                'fill="%s">%s</text>' % (x + 26, y + lane_h + gap // 2 + 6, BG, li + 1))
-        y += lane_h + gap
+    for (x, y, w, h, glow, stroke, title, rows) in PANELS:
+        p.append('<rect class="panel" x="%d" y="%d" width="%d" height="%d" stroke="%s" filter="url(#%s)"/>'
+                 % (x, y, w, h, stroke, glow))
+        p.append('<text class="hdr" x="%d" y="%d">%s</text>' % (x + 24, y + 36, esc(title)))
+        py = y + 58
+        for idx, (text, cls) in enumerate(rows):
+            dash = '' if idx == 0 else ' stroke-dasharray="6 6"'
+            p.append('<rect class="inner" x="%d" y="%d" width="%d" height="44" stroke="%s"%s/>' % (x + 24, py, w - 48, stroke, dash))
+            p.append('<text class="txt" x="%d" y="%d" text-anchor="middle">%s</text>' % (x + w // 2, py + 27, esc(text)))
+            py += 52
 
-    parts.append(text_block(W // 2, H - 22, FOOT, 15, fill=DIM))
-    svg = "\n".join(parts) + "\n</svg>\n"
+    for cls, d in ARROWS:
+        p.append('<path class="%s" d="%s"/>' % (cls, d))
+
+    p.append('</svg>')
     with open("assets/opencoordex_architecture.svg", "w", encoding="utf-8") as f:
-        f.write(svg)
-    print("wrote assets/opencoordex_architecture.svg")
+        f.write("\n".join(p) + "\n")
+    print("wrote assets/opencoordex_architecture.svg (v1.05 visual language)")
 
 
 if __name__ == "__main__":
