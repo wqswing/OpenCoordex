@@ -67,7 +67,7 @@ OpenCoordex is a single-binary, audit-first multi-agent platform built in Rust. 
 OpenCoordex follows a strict 6-layer architecture for separation of concerns and scalability.
 
 ### Layer Architecture
-![OpenCoordex Architecture](assets/opencoordex_1.05_architecture_expanded_en_fixed.svg)
+![OpenCoordex Architecture](assets/opencoordex_architecture.svg)
 
 
 
