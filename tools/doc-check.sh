@@ -16,6 +16,9 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="${1:-$ROOT/crates/spec/target/debug/ocx-spec}"
+# Canonicalize: the script cds into crates/spec later, so a caller-supplied
+# relative path must be resolved now (against the caller's CWD), not after.
+BIN="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
 WF="$ROOT/docs/spec/examples/vendor-onboarding.yaml"
 OUT="$(mktemp -d)"
 PASS=0
@@ -44,6 +47,17 @@ refute() {
     fi
 }
 
+if [ ! -x "$BIN" ]; then
+    # `--manifest-path` builds from a workspace root land in <root>/target,
+    # not crates/spec/target: accept that layout too before giving up.
+    ALT="$ROOT/target/debug/ocx-spec"
+    if [ -x "$ALT" ]; then
+        BIN="$ALT"
+    else
+        echo "no binary at $BIN (or $ALT) — run 'cd crates/spec && cargo build' first" >&2
+        exit 2
+    fi
+fi
 if [ ! -x "$BIN" ]; then
     echo "no binary at $BIN — run 'cd crates/spec && cargo build' first" >&2
     exit 2
