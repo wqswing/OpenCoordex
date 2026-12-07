@@ -14,6 +14,7 @@ pub mod pricing;
 pub mod providers;
 pub mod rig_client;
 pub mod routing_client;
+pub mod selection;
 pub mod selector;
 
 pub use jlens::{JLensLayerScore, JLensTrace, LocalJLensEvaluator};

@@ -338,6 +338,7 @@ mod tests {
                     },
                 ],
             }],
+            ..Default::default()
         }
     }
 

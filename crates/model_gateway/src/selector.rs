@@ -34,6 +34,18 @@ pub struct TierMapping {
     pub premium: Vec<String>,
 }
 
+impl TierMapping {
+    /// 从可配的任务路由表构建（快→fast、省→standard、强→premium）。
+    /// 历史 `provider:model` 写法原样保留，注册表键本就是该形状。
+    pub fn from_task_routes(routes: &crate::config::TaskRoutes) -> Self {
+        Self {
+            fast: routes.latency_sensitive.clone(),
+            standard: routes.batch.clone(),
+            premium: routes.reasoning.clone(),
+        }
+    }
+}
+
 impl Default for TierMapping {
     fn default() -> Self {
         Self {
