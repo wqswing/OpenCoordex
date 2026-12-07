@@ -71,9 +71,11 @@ jobs:
         with:
           workspaces: crates/spec
       # doc-check.sh replays docs/QUICKSTART.md against a debug build and
-      # fails on any drifted output, so the binary must exist first.
-      - run: cargo build --manifest-path crates/spec/Cargo.toml
-      - run: ./tools/doc-check.sh
+      # fails on any drifted output. crates/spec belongs to the root
+      # workspace, so the binary lands in ./target/debug regardless of
+      # where cargo is invoked: pass its path explicitly.
+      - run: cargo build --manifest-path crates/spec/Cargo.toml --bin ocx-spec
+      - run: ./tools/doc-check.sh ./target/debug/ocx-spec
 
   license:
     name: tools/license-check.sh
