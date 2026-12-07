@@ -29,3 +29,5 @@ runs/
 *.jsonl
 !docs/spec/**/*.jsonl
 crates/spec/Cargo.lock
+*.shm
+*.wal
